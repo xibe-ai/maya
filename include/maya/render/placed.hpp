@@ -20,6 +20,7 @@
 
 #include <charconv>
 #include <concepts>
+#include <string_view>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -115,7 +116,12 @@ void emit_row(std::string& out, std::span<const Cell> cells, int w, int y, int s
             have = true;
         }
         if (cw == 0) out += ' ';   // a right half whose left half is gone
-        else detail::put_utf8(out, v.glyph(c));
+        else {
+            detail::put_utf8(out, v.glyph(c));
+            // A projection that keeps marks with a cell (an accent, a nonspacing
+            // vowel sign: width 0, drawn on the glyph) says them in `tail`.
+            if constexpr (requires { { v.tail(c) } -> std::convertible_to<std::string_view>; }) out += v.tail(c);
+        }
     }
 }
 
