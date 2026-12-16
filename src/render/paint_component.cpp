@@ -443,12 +443,26 @@ void paint_component(const PaintCtx& c, const ComponentElement& node) {
             const bool fits_rows =
                 content_x >= 0 && content_y >= 0 &&
                 content_y + captured_rows <= canvas_h;
+            // And every captured cell must be one this paint could
+            // write. Inside a scrolled or overflow-hidden ancestor (a
+            // window over the transcript) part of the component is
+            // clipped away: those canvas cells hold whatever the
+            // ancestor drew there (its border, or nothing yet), and
+            // capturing them would blit that into every later frame
+            // that shows the part (a window's title row inside a card,
+            // a blank card). Skip the capture; it re-renders until it
+            // is painted whole.
+            const auto clip = canvas.effective_clip();
+            const bool unclipped =
+                content_x >= clip.x0 && content_y >= clip.y0 &&
+                content_x + cap_w <= clip.x1 &&
+                content_y + captured_rows <= clip.y1;
             // The cells (and thus the bytes any prior blit left on
             // a canvas) are being replaced — a stale skip record
             // would vouch for the OLD bytes. Disarm it; the next
             // blit re-records against the new cells.
             entry->blit_skip_uid = 0;
-            if (!fits_rows || cap_w <= 0) {
+            if (!fits_rows || !unclipped || cap_w <= 0) {
                 entry->cells.clear();
                 entry->cells_rows = 0;
                 entry->cells_max_y = -1;

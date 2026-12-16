@@ -62,6 +62,11 @@ public:
         // height: a window over the transcript (AgentWindow). Still never a
         // row of its own, so the frame's height can't change.
         bool                  above_composer_fill = false;
+        // With above_composer_fill: the float covers the composer too and
+        // sits right on the status bar (a window with no box under it). The
+        // composer is still laid out underneath, so uncovering it (the user
+        // starts typing) moves nothing.
+        bool                  above_composer_covers = false;
         // The terminal's real height, for above_composer_fill: the float is
         // never taller than what the screen shows above the composer. A row
         // of it above the viewport would be committed to the terminal's
@@ -154,7 +159,8 @@ public:
             const int inner_w = std::max(1, available_width() - 2);
             // The column's bottom padding row adds 1; the float's own last
             // row then sits right above the composer's top border.
-            const int below = measure_element(composer, inner_w).height.value
+            const bool covers = cfg_.above_composer_fill && cfg_.above_composer_covers;
+            const int below = (covers ? 0 : measure_element(composer, inner_w).height.value)
                             + measure_element(status_bar, inner_w).height.value
                             + std::max(0, available_inline_min_content())
                             + 2;

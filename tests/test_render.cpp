@@ -457,6 +457,49 @@ TEST_CASE("ambient bg inheritance") {
     std::println("PASS\n");
 }
 
+// A hash-keyed component inside a scrolled, overflow-hidden box (a window
+// over the transcript) is painted only where the box shows it. Its cell
+// cache must not capture the clipped rows, or scrolling them into view
+// blits whatever the canvas held there: the window's border, or blanks.
+TEST_CASE("a cached component cut by a scrolled ancestor re-renders when shown whole") {
+    std::println("--- test_clipped_component_cache ---");
+    StylePool pool;
+    auto comp = [] {
+        ComponentElement ce;
+        ce.render = [](int, int) -> Element {
+            return v(text("row0"), text("row1"), text("row2"),
+                     text("row3"), text("row4")).build();
+        };
+        ce.hash_id = CacheIdBuilder{}.add("clip-cache-probe").build();
+        return Element{std::move(ce)};
+    };
+    auto frame = [&](int scroll) {
+        Element body = box().direction(Column)
+                           .height(Dimension::fixed(3))
+                           .overflow(Overflow::Hidden)(
+                               box().direction(Column).shrink(0.0f)(comp()));
+        if (auto* bx = as_box(body)) bx->layout.scroll_y = scroll;
+        return Element{box().direction(Column).border(BorderStyle::Single)
+                           .border_text(" TITLE ")(std::move(body))};
+    };
+    // Taller than the window, so the cut rows are on the canvas (inside
+    // the window, under its body): only the ancestor's clip hides them.
+    Canvas canvas(12, 8, &pool);
+    render_tree(frame(0), canvas, pool, theme::native);   // rows 3-4 clipped
+    MAYA_TEST_CHECK(get_row(canvas, 1).find("row0") != std::string::npos,
+                    "top of the component missing");
+    Canvas c2(12, 8, &pool);
+    render_tree(frame(2), c2, pool, theme::native);       // rows 2-4 shown
+    dump(c2, 5);
+    MAYA_TEST_CHECK(get_row(c2, 2).find("row3") != std::string::npos,
+                    "scrolled-in row came from a cache captured while clipped");
+    MAYA_TEST_CHECK(get_row(c2, 3).find("row4") != std::string::npos,
+                    "scrolled-in row came from a cache captured while clipped");
+    MAYA_TEST_CHECK(get_row(c2, 2).find("TITLE") == std::string::npos,
+                    "the window's title row leaked into the component");
+    std::println("PASS\n");
+}
+
 // ============================================================================
 // Test 17: hit-region registry — `| hit(id)` resolves mouse coordinates
 // ============================================================================
