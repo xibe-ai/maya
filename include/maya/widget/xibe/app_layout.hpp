@@ -57,6 +57,16 @@ public:
         // takes a row in the column, so opening it moves nothing.
         // Empty element = nothing.
         Element               above_composer;
+        // The float takes ALL the room above the composer (the column's
+        // height down to the composer's top border), not its natural
+        // height: a window over the transcript (AgentWindow). Still never a
+        // row of its own, so the frame's height can't change.
+        bool                  above_composer_fill = false;
+        // The terminal's real height, for above_composer_fill: the float is
+        // never taller than what the screen shows above the composer. A row
+        // of it above the viewport would be committed to the terminal's
+        // scrollback (and never repainted). 0: no cap past the column.
+        int                   viewport_rows = 0;
         Composer::Config      composer;
         StatusBar::Config     status_bar;
 
@@ -150,13 +160,20 @@ public:
                             + 2;
             // Opaque, like Overlay: the menu's own blank cells (the gap
             // between a label and its detail) must hide the thread under it.
-            auto floated = detail::vstack()
-                .bg(theme::live().background)(cfg_.above_composer);
+            auto floated = detail::vstack().bg(theme::live().background);
+            if (cfg_.above_composer_fill) {
+                floated.grow(1.0f);
+                if (cfg_.viewport_rows > 0)
+                    floated.max_height(Dimension::fixed(
+                        std::max(3, cfg_.viewport_rows - below - 1)));
+            }
             base = detail::zstack({
                 std::move(base),
                 detail::vstack()
                     .justify(Justify::End)
-                    .padding(0, 1, below, 1)(std::move(floated)),
+                    // A filling float starts below the column's top padding row.
+                    .padding(cfg_.above_composer_fill ? 1 : 0, 1, below, 1)(
+                        floated(cfg_.above_composer)),
             });
         }
 
