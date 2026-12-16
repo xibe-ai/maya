@@ -454,6 +454,7 @@ bool contains(const std::string& s, std::string_view needle) {
 
     if (term_program == "WezTerm")     return true;
     if (term_program == "ghostty")     return true;
+    if (term_program == "hand")        return true;
     if (term_program == "vscode")      return true;
     if (term_program == "Hyper")       return true;
     if (term_program == "iTerm.app") {
