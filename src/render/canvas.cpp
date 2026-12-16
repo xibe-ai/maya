@@ -905,6 +905,24 @@ void Canvas::write_text(int x, int y, std::string_view text, uint16_t style_id) 
             // incl. UTF-8-encoded C1 which decode_utf8 folds to this range) so
             // untrusted text can't inject a terminal escape sequence.
             if (maya::unicode::is_control(cp)) continue;
+            if (keep_marks_ && cx > x && unicode::char_width(cp) == 0) {  // a mark on the glyph before it
+                int at = cx - 1;
+                if (Cell::unpack(base[row_off + static_cast<std::size_t>(at)]).width == 2 && at > x) --at;  // (wide: its left half)
+                if (at >= x_min && at < x_max) {
+                    auto& e = marks_[static_cast<std::uint64_t>(y) * static_cast<std::uint64_t>(width_) + static_cast<std::uint64_t>(at)];
+                    e.first = Cell::unpack(base[row_off + static_cast<std::size_t>(at)]).character;
+                    char32_t m = cp;
+                    char u[4];
+                    const std::size_t n = m < 0x80 ? (u[0] = static_cast<char>(m), 1)
+                                        : m < 0x800 ? (u[0] = static_cast<char>(0xC0 | (m >> 6)), u[1] = static_cast<char>(0x80 | (m & 0x3F)), 2)
+                                        : m < 0x10000 ? (u[0] = static_cast<char>(0xE0 | (m >> 12)), u[1] = static_cast<char>(0x80 | ((m >> 6) & 0x3F)),
+                                                         u[2] = static_cast<char>(0x80 | (m & 0x3F)), 3)
+                                                      : (u[0] = static_cast<char>(0xF0 | (m >> 18)), u[1] = static_cast<char>(0x80 | ((m >> 12) & 0x3F)),
+                                                         u[2] = static_cast<char>(0x80 | ((m >> 6) & 0x3F)), u[3] = static_cast<char>(0x80 | (m & 0x3F)), 4);
+                    if (e.second.size() < 32) e.second.append(u, n);
+                }
+                continue;
+            }
             if (is_wide_char(cp)) {
                 set(cx, y, cp, style_id, 1);
                 set(cx + 1, y, U' ', style_id, 2);

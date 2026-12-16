@@ -37,6 +37,12 @@ inline constexpr std::uint32_t kIndexed = 0x2000000;
 struct Pen {
     std::uint32_t fg = kDefault, bg = kDefault;
     bool bold = false, dim = false, italic = false, underline = false;
+    /// Beyond the four: how the underline is drawn (SGR 4:N -- 0 or 1 single,
+    /// 2 double, 3 curly, 4 dotted, 5 dashed) and in what colour (kDefault: the
+    /// text's), a line through the text, a line over it.
+    std::uint8_t underline_style = 0;
+    bool strike = false, overline = false;
+    std::uint32_t underline_color = kDefault;
     constexpr bool operator==(const Pen&) const = default;
 };
 
@@ -78,7 +84,20 @@ inline void sgr(std::string& out, const Pen& p) {
     if (p.bold) out += ";1";
     if (p.dim) out += ";2";
     if (p.italic) out += ";3";
-    if (p.underline) out += ";4";
+    if (p.underline) {
+        if (p.underline_style > 1 && p.underline_style <= 5) {
+            out += ";4:";
+            out += static_cast<char>('0' + p.underline_style);
+        } else {
+            out += ";4";
+        }
+        if (p.underline_color != kDefault) {
+            if (p.underline_color & kIndexed) { out += ";58;5;"; detail::put_uint(out, p.underline_color & 255); }
+            else { out += ";58;2;"; detail::put_rgb(out, p.underline_color); }
+        }
+    }
+    if (p.strike) out += ";9";
+    if (p.overline) out += ";53";
     if (p.fg == kDefault) out += ";39";
     else if (p.fg & kIndexed) { out += ";38;5;"; detail::put_uint(out, p.fg & 255); }
     else { out += ";38;2;"; detail::put_rgb(out, p.fg); }

@@ -17,7 +17,9 @@
 #include <new>
 #include <optional>
 #include <functional>
+#include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "../core/types.hpp"
@@ -999,6 +1001,20 @@ public:
     /// Write a UTF-8 string starting at (x, y).
     void write_text(int x, int y, std::string_view text, uint16_t style_id);
 
+    /// Keep nonspacing marks (an accent, a vowel sign: width 0) that follow a
+    /// glyph in the same write_text with that glyph's cell, instead of giving
+    /// each a cell of its own (the default, as it always was). A reader that
+    /// draws them asks marks_at(); the cells, the diff and the emitters never
+    /// see them. Off by default: only a caller that reads marks_at() wants this.
+    void keep_marks(bool on) noexcept { keep_marks_ = on; }
+    /// The marks (UTF-8) that were written on the glyph now in cell (x, y):
+    /// empty when none, or when the cell has been written over since.
+    [[nodiscard]] std::string_view marks_at(int x, int y) const {
+        const auto it = marks_.find(static_cast<std::uint64_t>(y) * static_cast<std::uint64_t>(width_ > 0 ? width_ : 1) + static_cast<std::uint64_t>(x));
+        if (it == marks_.end() || !in_bounds(x, y) || get(x, y).character != it->second.first) return {};
+        return it->second.second;
+    }
+
     // -- Region operations ----------------------------------------------------
 
     /// Fill a rectangular region with a character and style.
@@ -1200,6 +1216,9 @@ private:
     }
 
     AlignedBuffer cells_;
+    bool keep_marks_ = false;
+    // cell index -> (the glyph the marks went on, the marks as UTF-8)
+    std::unordered_map<std::uint64_t, std::pair<char32_t, std::string>> marks_;
     int width_  = 0;
     int height_ = 0;
     int max_y_  = -1;  // highest row with non-space content (O(1) content_height)
