@@ -81,6 +81,12 @@ public:
         // Right-side ambient indicators
         std::size_t queued = 0;
 
+        // Work running beside the conversation (an app's background agents):
+        // a ◆ chip with this label ("2 agents"). Empty hides it. Sheds after
+        // LOOP, before the queued count.
+        std::string agents;
+        Color       agents_color = Color::slot(ThemeSlot::Info);
+
         // LOOP mode: the caller re-sends one armed message after every
         // completed turn until the user toggles it off. When `loop` is set
         // the composer paints a ⟳ chip (with the completed-iteration count
@@ -610,6 +616,8 @@ public:
         struct RightInputs {
             bool has_text;
             int queued;
+            std::string agents;
+            Color agents_color;
             int words;
             int toks;
             bool loop;
@@ -624,6 +632,8 @@ public:
         RightInputs ri{
             has_text,
             static_cast<int>(cfg_.queued),
+            cfg_.agents,
+            cfg_.agents_color,
             has_text ? (cfg_.word_estimate  >= 0 ? cfg_.word_estimate
                                                  : word_count(cfg_.text)) : 0,
             has_text ? (cfg_.token_estimate >= 0 ? cfg_.token_estimate
@@ -736,27 +746,35 @@ public:
                 const bool show_loop = ri.loop
                     && width_of(loop_seg) + chip_cols <= budget;
                 const int loop_cols = show_loop ? width_of(loop_seg) : 0;
+                Element agents_seg = h(
+                    text("\xe2\x97\x86 ", Style{}.with_fg(ri.agents_color)),   // ◆
+                    text(ri.agents, Style{}.with_fg(ri.agents_color).with_bold()),
+                    dot()).build();
+                const bool show_agents = !ri.agents.empty()
+                    && loop_cols + width_of(agents_seg) + chip_cols <= budget;
+                const int agents_cols = show_agents ? width_of(agents_seg) : 0;
                 const bool show_queued   = ri.queued > 0
-                    && loop_cols + width_of(queued_seg) + chip_cols <= budget;
+                    && loop_cols + agents_cols + width_of(queued_seg) + chip_cols <= budget;
                 const int queued_cols = show_queued ? width_of(queued_seg) : 0;
 
                 // Progress takes what the anchors leave, richest rung first.
                 // Placed after the left cluster with a 3-col gap, and kept
                 // 2 cols clear of the right cluster so the two never touch.
                 constexpr int kProgGap = 3, kProgClear = 2;
-                const int prog_budget = budget - loop_cols - queued_cols
+                const int prog_budget = budget - loop_cols - agents_cols - queued_cols
                                       - chip_cols - kProgGap - kProgClear;
                 Element prog_seg = progress_segment_(prog, prog_budget, tc,
                                                      ri.muted_color, width_of);
                 const int prog_cols = width_of(prog_seg);
 
                 const bool show_counters = ri.has_text
-                    && loop_cols + queued_cols
+                    && loop_cols + agents_cols + queued_cols
                         + (prog_cols > 0 ? prog_cols + kProgGap + kProgClear : 0)
                         + width_of(counters_seg) + chip_cols <= budget;
 
                 std::vector<Element> hint_right;
                 if (show_loop)     hint_right.push_back(std::move(loop_seg));
+                if (show_agents)   hint_right.push_back(std::move(agents_seg));
                 if (show_queued)   hint_right.push_back(std::move(queued_seg));
                 if (show_counters) hint_right.push_back(std::move(counters_seg));
                 hint_right.push_back(std::move(chip));
