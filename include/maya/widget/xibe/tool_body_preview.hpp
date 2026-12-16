@@ -17,6 +17,7 @@
 //     FileWrite        new file body          dim "+" prefix + lines/bytes footer
 //     Json             JSON response          tokenized pretty-print w/ kv colors
 //     GrepMatches      grep results           path:line:text columnar rendering
+//     Markdown         prose written to read  the reply renderer, + `footer` row
 //
 // Discriminated by `kind`; only the fields relevant to that kind are
 // read. Returns an empty Element when there's nothing useful to show
@@ -77,6 +78,7 @@ public:
         FileWrite,    // new file body: subtle + prefix, lines/bytes footer
         Json,         // pretty-printed JSON with key/value colors
         GrepMatches,  // path:line:text matches
+        Markdown,     // prose (an agent's report): drawn like a reply
     };
 
     struct EditHunk {
@@ -123,6 +125,10 @@ public:
         // likely went wrong and what to do ("the sandbox may have blocked
         // this ..."). Empty = no row.
         std::string note;
+
+        // Markdown: a quiet row under the prose ("⋯ 40 more lines · ^O to
+        // read"). Empty = no row.
+        std::string footer;
 
         // FileRead: gutter starts at this line number.
         int  start_line  = 1;
@@ -294,8 +300,21 @@ private:
             case Kind::FileWrite:   return file_write();
             case Kind::Json:        return json_block();
             case Kind::GrepMatches: return grep_matches();
+            case Kind::Markdown:    return markdown_body();
         }
         return blank();
+    }
+
+    // Prose an agent wrote for a person: headings, lists, tables and code
+    // drawn by the same renderer as a reply, not flattened to plain rows.
+    [[nodiscard]] Element markdown_body() const {
+        using namespace dsl;
+        if (cfg_.text.empty()) return blank();
+        std::vector<Element> rows;
+        rows.push_back(markdown(cfg_.text));
+        if (!cfg_.footer.empty())
+            rows.push_back(text(cfg_.footer, Style{}.with_fg(muted()).with_italic()).build());
+        return v(std::move(rows)).build();
     }
 
     Config cfg_;

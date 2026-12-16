@@ -382,21 +382,51 @@ Element md_block_to_element(const md::Block& block) {
                     for (int c = 0; c < ncols_; ++c)
                         col_w[static_cast<size_t>(c)] = ideal_[static_cast<size_t>(c)];
                 } else {
-                    int min_total = kMinCol * ncols_;
+                    // A short column (a file name, a flag, a count) keeps
+                    // its full width beside a wordy one, instead of being
+                    // cut mid-word to share the squeeze: "agent_ti / meline.c
+                    // / pp" next to a paragraph read badly. Wordy columns
+                    // get at least as much. Only `ideal` decides it, so
+                    // a streamed table's chunks still agree on widths.
+                    constexpr int kKeep = 24;
+                    std::vector<int> floor_(static_cast<size_t>(ncols_), kMinCol);
+                    int floor_sum = 0;
+                    for (int c = 0; c < ncols_; ++c) {
+                        floor_[static_cast<size_t>(c)] = std::max(
+                            kMinCol, std::min(ideal_[static_cast<size_t>(c)], kKeep));
+                        floor_sum += floor_[static_cast<size_t>(c)];
+                    }
+                    if (floor_sum >= avail_cells) {
+                        // Too narrow for that: keep the short columns whole
+                        // and let only the wordy ones narrow.
+                        floor_sum = 0;
+                        for (int c = 0; c < ncols_; ++c) {
+                            const int iv = ideal_[static_cast<size_t>(c)];
+                            floor_[static_cast<size_t>(c)] = iv <= kKeep ? std::max(kMinCol, iv) : kMinCol;
+                            floor_sum += floor_[static_cast<size_t>(c)];
+                        }
+                    }
+                    if (floor_sum >= avail_cells) {
+                        std::fill(floor_.begin(), floor_.end(), kMinCol);
+                        floor_sum = kMinCol * ncols_;
+                    }
+                    int min_total = floor_sum;
                     if (avail_cells <= min_total) {
                         for (int c = 0; c < ncols_; ++c)
                             col_w[static_cast<size_t>(c)] = kMinCol;
                     } else {
                         int budget_above_min = avail_cells - min_total;
                         int excess_total = 0;
-                        for (int v : ideal_) excess_total += std::max(0, v - kMinCol);
+                        for (int c = 0; c < ncols_; ++c)
+                            excess_total += std::max(0, ideal_[static_cast<size_t>(c)]
+                                                            - floor_[static_cast<size_t>(c)]);
                         for (int c = 0; c < ncols_; ++c) {
                             int excess = std::max(0,
-                                ideal_[static_cast<size_t>(c)] - kMinCol);
+                                ideal_[static_cast<size_t>(c)] - floor_[static_cast<size_t>(c)]);
                             int share = excess_total > 0
                                 ? (excess * budget_above_min) / excess_total
                                 : budget_above_min / ncols_;
-                            col_w[static_cast<size_t>(c)] = kMinCol + share;
+                            col_w[static_cast<size_t>(c)] = floor_[static_cast<size_t>(c)] + share;
                         }
                         int sum = 0;
                         for (int v : col_w) sum += v;

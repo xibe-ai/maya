@@ -456,6 +456,28 @@ private:
                                || ev.status == AgentEventStatus::Rejected
                                || ev.status == AgentEventStatus::Cancelled);
 
+        // A prose (markdown) body wraps, so its height depends on the width
+        // it is drawn at. A component in this bordered card is measured at
+        // the card's outer width and drawn inside it, so the prose came out
+        // taller than measured: pushed down and cut off. Its rows go in the
+        // card directly instead, laid out with everything else.
+        if (!look::filled()) {
+            const auto& b = ev.body_shared ? *ev.body_shared : ev.body;
+            if (b.kind == ToolBodyPreview::Kind::Markdown) {
+                AgentTimelineEvent e = ev;
+                if (ev.body_shared) e.body = *ev.body_shared;
+                build_event_body(rows, e, is_terminal, is_terminal ? 0 : cfg_.frame,
+                                 std::string{tree_glyph(i, cfg_.events.size())});
+                if (!is_last) {
+                    const Color next_cc = event_connector_color(cfg_.events[i + 1].status);
+                    rows.push_back(h(
+                        text("   "),
+                        text("\xe2\x94\x82", Style{}.with_fg(next_cc).with_dim())
+                    ).build());
+                }
+                return;
+            }
+        }
         if (is_terminal && !ev.hash_id.empty()) {
             ComponentElement comp;
             std::string glyph{tree_glyph(i, cfg_.events.size())};
@@ -655,6 +677,20 @@ private:
         const Color panel = panel_bg(ev.status, ev.category_color);
         auto push_body = [&] {
             Element body_el = ToolBodyPreview{ev.body}.build();
+            // Prose wraps to many rows per block: one rule down its whole
+            // height instead of a stripe on each block's first row.
+            if (ev.body.kind == ToolBodyPreview::Kind::Markdown) {
+                // Column boxes, not a row: a row measured the prose at one
+                // width and drew it at another, so it slid down and lost
+                // its last row.
+                auto well = vstack().padding(0, 0, 0, 2).bg(panel);
+                if (!look::filled())
+                    well.border(BorderStyle::Single, cc)
+                        .border_sides(BorderSides{false, false, false, true});
+                out.push_back(vstack().padding(0, 0, 0, look::filled() ? 6 : 3)(
+                                  std::move(well)(std::move(body_el))).build());
+                return;
+            }
             if (auto* bx = as_box(body_el)) {
                 for (const auto& child : bx->children)
                     out.push_back((h(body_rule,
