@@ -861,3 +861,23 @@ TEST_CASE("zstack: a growing base keeps growing with an overlay on it") {
     assert(frame(true) == 4);      // the card covers 1 row's middle, not the canvas
     std::println("PASS\n");
 }
+
+TEST_CASE("column: a stretched row is sized at the column's width before grow") {
+    std::println("--- test_stretched_row_hypothetical ---");
+    // A bullet row whose text fits the column's width but not beside its
+    // marker wraps to 2 rows. The column used to size it auto-width first
+    // (1 row), hand the "spare" row to its growing header, then lay the row
+    // out at 2 rows: a blank row under the header and the last row clipped.
+    StylePool pool;
+    Canvas canvas(20, 3, &pool);
+    render_tree(
+        box().direction(Column).width(Dimension::fixed(20)).height(Dimension::fixed(3))(
+            box().grow(1)(text("HEAD")),
+            box().direction(Row)(text("* "), text("aaaa bbbb cccc dddd"))
+        ), canvas, pool, theme::native);
+    dump(canvas, 3);
+    assert(get_row(canvas, 0).starts_with("HEAD"));
+    assert(get_row(canvas, 1).starts_with("* aaaa"));
+    assert(get_row(canvas, 2).find("dddd") != std::string::npos);
+    std::println("PASS\n");
+}

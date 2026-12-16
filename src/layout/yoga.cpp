@@ -208,7 +208,23 @@ void compute_node(
                 ? kUnconstrained : (row ? main_avail : content_w);
             const int child_avail_h = (style.overflow == Overflow::Scroll)
                 ? kUnconstrained : (row ? content_h  : main_avail);
+            // A column's stretched child takes the column's definite width
+            // (CSS Flexbox 9.8.1), and 3d lays it out at that width. Size
+            // it at that width here too: laid out auto-width, a row inside
+            // it never shrinks, so text beside a bullet measures a row short
+            // and the column hands the difference to a growing sibling (a
+            // blank row under a turn's header, the turn's last row clipped).
+            const Align child_align = cs.align_self != Align::Auto ? cs.align_self
+                                                                    : style.align_items;
+            const bool stretch_w = !row && def_w >= 0 && cs.width.is_auto()
+                && (child_align == Align::Stretch || child_align == Align::Auto)
+                && style.overflow != Overflow::Scroll;
+            const Dimension saved_w = cs.width;
+            if (stretch_w)
+                child.style.width = Dimension::fixed(
+                    std::max(0, cross_avail - child_margin_cross));
             compute_node(nodes, ci, child_avail_w, child_avail_h, content_w, content_h);
+            if (stretch_w) child.style.width = saved_w;
             laid_out_in_3a = true;
             avail_w_3a = child_avail_w;
             avail_h_3a = child_avail_h;
