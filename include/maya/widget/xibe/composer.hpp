@@ -67,6 +67,10 @@ public:
         // AwaitingPermission's placeholder, when the wait is not a permission
         // prompt ("answer the question above"). Empty: the default wording.
         std::string awaiting_text;
+        // The empty box's prompt, when the host knows who it talks to
+        // ("message explorer — it reads it before its next step"). Empty:
+        // the state's own wording.
+        std::string placeholder_text;
         // The color used for the border / prompt while the agent is
         // active (Streaming / ExecutingTool). Caller picks based on the
         // current phase so the composer matches the status bar.
@@ -411,7 +415,9 @@ public:
             // "permission" (a question to answer, say).
             const std::string awaiting = cfg_.awaiting_text.empty()
                 ? std::string{"awaiting permission \xe2\x80\x94 respond above"} : cfg_.awaiting_text;
-            if (cfg_.queued > 0) {
+            if (!cfg_.placeholder_text.empty()) {
+                placeholder = cfg_.placeholder_text;
+            } else if (cfg_.queued > 0) {
                 placeholder = cfg_.queued == 1
                     ? std::string{"press \xe2\x86\x91 to edit queued"}            // ↑
                     : std::string{"\xe2\x86\x91 drain queue • \xe2\x8c\xa5\xe2\x86\x91/\xe2\x8c\xa5\xe2\x86\x93 cycle items"};  // ↑ / ⌥↑ ⌥↓
