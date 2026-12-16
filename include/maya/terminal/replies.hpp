@@ -43,6 +43,14 @@ inline constexpr std::string_view ask_cursor = "\x1b[6n";
     return "\x1b[?" + std::string(b, r.ptr) + "$p";
 }
 
+/// Can you draw kitty graphics (a query for a 1x1 pixel, answered `APC G i=N ; OK ST`
+/// by a terminal that can, with an error by one that knows the protocol but
+/// not the format; a terminal that can't says nothing). Its id is its own: a
+/// program's query (kitten icat asks with 31) is answered to the program, and
+/// only this one's answer is zero's to take.
+inline constexpr int kGraphicsProbeId = 3373;
+inline constexpr std::string_view ask_graphics = "\x1b_Gi=3373,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\";
+
 // ── telling answers from typing ───────────────────────────────────────────
 inline constexpr std::size_t kNotAReply = std::string_view::npos;
 
@@ -61,6 +69,13 @@ inline constexpr std::size_t kNotAReply = std::string_view::npos;
             if (s[i] == '\x1b') return i + 1 < s.size() ? (s[i + 1] == '\\' ? i + 2 : kNotAReply) : 0;
         }
         return s.size() < 8192 ? 0 : kNotAReply;
+    }
+    if (s[1] == '_') {  // APC: only the kitty graphics answer (`_G...`), up to ST
+        if (s.size() == 2) return 0;
+        if (s[2] != 'G') return kNotAReply;
+        for (std::size_t i = 3; i < s.size(); ++i)
+            if (s[i] == '\x1b') return i + 1 < s.size() ? (s[i + 1] == '\\' ? i + 2 : kNotAReply) : 0;
+        return s.size() < 256 ? 0 : kNotAReply;
     }
     if (s[1] == '[') {
         if (s.size() == 2) return 0;
@@ -86,12 +101,13 @@ inline constexpr std::size_t kNotAReply = std::string_view::npos;
 
 // ── what an answer says ───────────────────────────────────────────────────
 struct Reply {
-    enum class Kind : unsigned char { other, version, mode, cursor };
+    enum class Kind : unsigned char { other, version, mode, cursor, graphics };
     Kind kind = Kind::other;
     std::string_view version;  // version: "kitty(0.40.1)", "WezTerm 20240203"
     int mode = 0;              // mode: which DEC private mode
     int mode_value = 0;        // mode: 0 not recognised, 1 set, 2 reset, 3 always set, 4 always reset
     int row = 0, col = 0;      // cursor: 1-based
+    // graphics: mode_value 1 when it said OK (the terminal draws kitty graphics), else 0; mode: the id asked with
 };
 
 /// Read one whole answer (as reply_length() cut it). Views point into `r`.
@@ -101,7 +117,11 @@ struct Reply {
         const auto res = std::from_chars(s.data(), s.data() + s.size(), v);
         return res.ec == std::errc{} ? static_cast<std::size_t>(res.ptr - s.data()) : std::size_t{0};
     };
-    if (r.starts_with("\x1bP>|")) {
+    if (r.starts_with("\x1b_G")) {
+        out.kind = Reply::Kind::graphics;
+        out.mode_value = r.find(";OK") != std::string_view::npos ? 1 : 0;
+        if (r.starts_with("\x1b_Gi=")) num(r.substr(5), out.mode);  // (whose question it answers)
+    } else if (r.starts_with("\x1bP>|")) {
         out.kind = Reply::Kind::version;
         std::string_view v = r.substr(4);
         if (v.ends_with("\x1b\\")) v.remove_suffix(2);
