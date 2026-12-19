@@ -177,12 +177,22 @@ public:
     }
 
 private:
-    // Solid chip in `c`: explicit fill on a named scheme, SGR 7 on native
-    // where the palette colour can't be measured.
+    // Solid chip in `c`: an explicit fill with ink that reads on it, from a
+    // scheme's RGB or the terminal's measured palette (native); SGR 7 only
+    // when the terminal never said what its colours are.
     static Style chip(Color c) {
-        if (theme::live().resolve(c).has_channels())
+        const Theme& th = theme::live();
+        const LitColor h = theme::measure(th.resolve(c));
+        if (th.resolve(c).has_channels())
             return Style{}.with_bg(c)
                           .with_fg(Color::slot(ThemeSlot::InverseText)).with_bold();
+        const LitColor bg = theme::measure(th.resolve(Color::slot(ThemeSlot::Background)), true);
+        const LitColor tx = theme::measure(th.resolve(Color::slot(ThemeSlot::Text)));
+        if (h.has_channels() && bg.has_channels() && tx.has_channels()) {
+            LitColor ink = oklab::contrast(bg, h) >= oklab::contrast(tx, h) ? bg : tx;
+            ink = oklab::ensure_contrast(ink, {h}, 4.5);
+            return Style{}.with_bg(c).with_fg(Color::rgb(ink.r(), ink.g(), ink.b())).with_bold();
+        }
         return Style{}.with_fg(c).with_inverse().with_bold();
     }
 

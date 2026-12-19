@@ -160,12 +160,14 @@ enum class Tier { Flagship, Mid, Cheap, Weak };
 // readable. `secondary` is a HUE in many schemes (green in Srcery), so on a
 // theme with real colours this is the theme's own text pulled back toward
 // the canvas with a touch of the brand rail, as far as 40% but never below
-// 4.5:1 contrast. Off RGB (native) it is the theme's secondary ink.
+// 4.5:1 contrast. Native measures the terminal's own text, canvas and brand
+// (theme::measure) and does the same; only a terminal that never answered
+// gets the theme's secondary ink.
 [[nodiscard]] inline Color reasoning() {
     const Theme& th = theme::live();
-    const auto tx = th.resolve(text);
-    const auto bg = th.resolve(slot(ThemeSlot::Background));
-    const auto ac = th.resolve(brand);
+    const auto tx = theme::measure(th.resolve(text));
+    const auto bg = theme::measure(th.resolve(slot(ThemeSlot::Background)), /*as_bg=*/true);
+    const auto ac = theme::measure(th.resolve(brand));
     if (tx.kind() != ColorKind::Rgb || bg.kind() != ColorKind::Rgb || ac.kind() != ColorKind::Rgb)
         return secondary;
     // 40% toward the canvas with a 12% brand tint, in OKLab, then lifted
@@ -218,14 +220,16 @@ namespace tone {
 [[nodiscard]] inline Style error()   { return plain(ink::status_error); }
 
 // A filled chip: the theme's own text on a tint of `hue` that it reads on.
-// Off an RGB theme (native, the terminal's 16 colours) there is nothing to
-// measure, so the honest fallback is the hue drawn inverse.
+// Native measures the terminal's colours for it; only a terminal that never
+// answered gets the honest fallback, the hue drawn inverse.
 [[nodiscard]] inline Style chip(Color hue) {
     const Theme& th = theme::live();
-    const LitColor lit = th.resolve(hue);
+    const LitColor lit = theme::measure(th.resolve(hue));
     if (lit.kind() != ColorKind::Rgb) return Style{}.with_fg(lit).with_inverse();
-    const LitColor text_ink = th.resolve(ink::text);
-    const LitColor canvas   = th.resolve(Color::slot(ThemeSlot::Background));
+    const LitColor text_ink = theme::measure(th.resolve(ink::text));
+    const LitColor canvas   = theme::measure(th.resolve(Color::slot(ThemeSlot::Background)), true);
+    if (text_ink.kind() != ColorKind::Rgb || canvas.kind() != ColorKind::Rgb)
+        return Style{}.with_fg(th.resolve(hue)).with_inverse();
     return Style{}.with_bg(band_for(lit, text_ink, canvas)).with_fg(ink::text);
 }
 // The provider chip in the model badge: a chip whose label is bold.

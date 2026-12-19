@@ -52,6 +52,42 @@ static LitColor readable_fg(const Style& s, const Theme& th) noexcept {
     return readable_on(fg, bg, 4.5);
 }
 
+// How far dim ink recedes toward its ground, and the floor it keeps. kitty's
+// dim_opacity and hand's faint are in this range; the floor is the quiet
+// contrast muted text keeps, so a dim label recedes without vanishing (the
+// reason SGR 2 was once switched off: Windows Terminal halves brightness and
+// dark inks disappeared).
+constexpr double kDimToward = 0.45, kDimFloor = 3.0;
+
+// The ink a style paints, `dim` included: what build_sgr, the differential
+// path and look_of all emit, so the three cannot disagree. nullopt = no ink
+// stated (the terminal's own, SGR 39).
+//
+// Dim is drawn the way a SOTA terminal draws SGR 2, a blend of the ink into
+// the cell's ground, but computed here, from measured colours (the theme's
+// RGB, or the terminal's own answer under native), with a readability floor.
+// When nothing can be measured, the ink goes faint: SGR 2, the terminal's
+// own dimming. Inverse cells are left alone (their ink is the ground).
+static std::optional<LitColor> styled_fg(const Style& s, const Theme& th, int level) noexcept {
+    std::optional<LitColor> fg;
+    if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint()))
+        fg = readable_fg(s, th);
+    if (!s.dim || s.inverse || level <= 0) return fg;
+    const LitColor ink = fg ? *fg : LitColor::default_color();
+    if (ink.is_faint()) return fg;                         // already the terminal's dim
+    const LitColor ground = s.bg ? th.resolve(*s.bg) : th.background;
+    const LitColor mi = theme::measure(ink), mg = theme::measure(ground, /*as_bg=*/true);
+    // Measured palette inks blend only on truecolor (a 256-colour cube would
+    // crush the step); a theme's own RGB ink is degraded like any other.
+    if (mi.kind() == ColorKind::Rgb && mg.kind() == ColorKind::Rgb
+        && (level >= 3 || ink.kind() == ColorKind::Rgb)) {
+        const double floor = std::min(kDimFloor, oklab::contrast(mi, mg));
+        return oklab::ensure_contrast(oklab::mix(mi, mg, kDimToward), {mg}, floor);
+    }
+    if (ink.kind() == ColorKind::Rgb) return fg;            // an RGB ink on an unknown ground: leave it
+    return ink.faint();
+}
+
 uint16_t link_id(std::string_view uri) {
     if (!uri_ok(uri)) return 0;
     auto& r = links();
@@ -242,8 +278,12 @@ bool StylePool::retheme() {
     // the kind whose bytes this function rewrites. Hence the bool: callers
     // that own a wire shadow must drop it when this returns true.
     const Theme& now = theme::live();
-    if (sgr_theme_valid_ && sgr_theme_ == now) return false;
+    // Dim inks are blended from the terminal's measured colours, so the
+    // cached bytes also depend on its answer (terminal_colors.hpp).
+    const std::uint32_t gen = theme::terminal_colors().generation;
+    if (sgr_theme_valid_ && sgr_theme_ == now && sgr_term_gen_ == gen) return false;
     sgr_theme_ = now;
+    sgr_term_gen_ = gen;
     sgr_theme_valid_ = true;
     for (std::size_t i = 0; i < styles_.size(); ++i) {
         sgr_cache_[i] = build_sgr(styles_[i]);
@@ -443,8 +483,7 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
     const int level = active_color_level();
     const Theme& th = theme::live();
     auto effective_fg = [&](const Style& s) -> std::optional<LitColor> {
-        if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint()))
-            return readable_fg(s, th).degrade(level);
+        if (auto f = styled_fg(s, th, level)) return f->degrade(level);
         return std::nullopt;
     };
     const std::optional<LitColor> from_fg = effective_fg(from);
@@ -468,8 +507,9 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
     auto sep = [&]() noexcept { if (!first) *p++ = ';'; first = false; };
 
     // Attribute toggles. SGR 22 = bold-off (per spec, also turns off
-    // dim; we suppress dim emission entirely so the conflation is
-    // moot here — see build_sgr for the SGR-2 suppression rationale).
+    // faint). Dim is carried by the ink (styled_fg), and a faint ink coming
+    // or going was routed to a full set above, so SGR 22 here never ends a
+    // faint it shouldn't.
     if (from.bold != to.bold) {
         sep();
         if (to.bold) *p++ = '1';
@@ -550,9 +590,9 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
         }
     }
 
-    // No SGR-affecting changes (can happen when two distinct style IDs
-    // differ only in `dim`, which we don't emit). Skip emission entirely
-    // — emitting `\x1b[m` would mean SGR reset, the opposite of "no-op".
+    // No SGR-affecting changes (two distinct style IDs that paint alike,
+    // e.g. differing only in conceal). Skip emission entirely — emitting
+    // `\x1b[m` would mean SGR reset, the opposite of "no-op".
     if (first) return;
 
     *p++ = 'm';
@@ -562,8 +602,8 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
 // What a style paints as on this terminal: exactly the inputs build_sgr
 // turns into bytes (so two styles with equal looks emit equivalent SGR),
 // with colours resolved against the live theme and degraded to the
-// terminal's depth. build_sgr never emits dim or conceal, so they're not
-// part of the look either. Kept beside build_sgr so the two can't drift.
+// terminal's depth. Dim is in the ink (styled_fg); conceal is never emitted.
+// Kept beside build_sgr so the two can't drift.
 StylePool::Look StylePool::look_of(const Style& s) noexcept {
     const int level = active_color_level();
     const Theme& th = theme::live();
@@ -572,8 +612,7 @@ StylePool::Look StylePool::look_of(const Style& s) noexcept {
           (s.bold ? 1 : 0) | (s.italic ? 2 : 0) | (s.underline ? 4 : 0)
         | (s.inverse ? 8 : 0) | (s.strikethrough ? 16 : 0));
     if (level <= 0) return l;                 // monochrome: colours never reach the wire
-    if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint()))
-        l.fg = readable_fg(s, th).degrade(level);
+    if (auto f = styled_fg(s, th, level)) l.fg = f->degrade(level);
     if (s.bg.has_value()) {
         if (s.bg->kind() != Color::Kind::Default)
             l.bg = th.resolve(*s.bg).degrade(level);
@@ -589,20 +628,11 @@ std::string StylePool::build_sgr(const Style& s) {
     *p++ = '\x1b'; *p++ = '['; *p++ = '0';
 
     if (s.bold)          { *p++ = ';'; *p++ = '1'; }
-    // SGR 2 (faint) deliberately suppressed. Windows Terminal renders
-    // SGR 2 by reducing brightness ~50%, which on already-dark colors
-    // (bright_black, dim cyan, etc.) collapses below the readable
-    // contrast floor — entire chrome elements vanish on the user's
-    // theme. Other terminals (Alacritty, kitty, iTerm2, Ghostty)
-    // honor SGR 2 with milder reductions but still measurably hurt
-    // contrast on low-contrast themes (Solarized, Gruvbox-light). The
-    // hierarchy effect "dim" was meant to provide is already carried
-    // by color choice (bright_black for muted text); dropping the SGR
-    // attribute keeps the same color and stops the disappearing-text
-    // bug. `s.dim` is still honored in hashing/equality so the cache
-    // doesn't alias dim and non-dim styles, but it never reaches the
-    // wire.
-    // if (s.dim)           { *p++ = ';'; *p++ = '2'; }
+    // `dim` is not a bare SGR 2: Windows Terminal halves brightness on it,
+    // and dark inks (bright black, dim cyan) vanished. It is drawn in the
+    // ink instead (styled_fg): a measured blend toward the ground with a
+    // readability floor, and SGR 2 only for a palette ink that can't be
+    // measured, as the colour's own faint.
     if (s.italic)        { *p++ = ';'; *p++ = '3'; }
     if (s.underline)     { *p++ = ';'; *p++ = '4'; }
     if (s.inverse)       { *p++ = ';'; *p++ = '7'; }
@@ -612,9 +642,9 @@ std::string StylePool::build_sgr(const Style& s) {
     // explicit color SGR" — preserves terminal background transparency
     // (e.g. Ghostty) while still letting the cell overdraw underlying glyphs.
     // A faint Default is the terminal's own ink, dimmed: 2;39.
-    if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint())) {
+    if (const auto f = styled_fg(s, theme::live(), active_color_level())) {
         *p++ = ';';
-        p = append_resolved_sgr(p, readable_fg(s, theme::live()), true);
+        p = append_resolved_sgr(p, *f, true);
     }
     // ── Background: the theme's canvas is the DEFAULT, not an opt-in ────
     //

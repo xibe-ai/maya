@@ -445,6 +445,7 @@ private:
     // painting one, and unlike identity it cannot be silently wrong.
     Theme                    sgr_theme_{};
     bool                     sgr_theme_valid_ = false;
+    std::uint32_t            sgr_term_gen_    = 0;   // terminal_colors().generation baked in
     std::vector<Slot>        slots_;
     std::vector<uint16_t>    caret_ids_;  // ids interned with caret_anchor set
     std::size_t size_     = 0;

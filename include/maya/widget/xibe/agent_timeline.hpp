@@ -821,13 +821,15 @@ private:
     static Style chip_style(AgentEventStatus s, Color cat) {
         const Color hue = chip_hue(s, cat);
         const Theme& th = theme::live();
-        const LitColor h = th.resolve(hue);
-        if (h.has_channels()) {
+        // Measured: a scheme's RGB, or the terminal's own answer for a
+        // palette hue under native. The fill stays the hue as written.
+        const LitColor h = theme::measure(th.resolve(hue));
+        const LitColor bg = theme::measure(th.resolve(Color::slot(ThemeSlot::Background)), true);
+        const LitColor tx = theme::measure(th.resolve(Color::slot(ThemeSlot::Text)));
+        if (h.has_channels() && bg.has_channels() && tx.has_channels()) {
             // The ink that reads on the hue: the canvas colour or the text
             // colour, whichever contrasts more, lifted to 4.5:1 if neither
             // does (a mid-tone hue on some schemes).
-            const LitColor bg = theme::measure(th.resolve(Color::slot(ThemeSlot::Background)), true);
-            const LitColor tx = theme::measure(th.resolve(Color::slot(ThemeSlot::Text)));
             LitColor ink = oklab::contrast(bg, h) >= oklab::contrast(tx, h) ? bg : tx;
             ink = oklab::ensure_contrast(ink, {h}, 4.5);
             return Style{}.with_bg(hue).with_fg(Color::rgb(ink.r(), ink.g(), ink.b())).with_bold();

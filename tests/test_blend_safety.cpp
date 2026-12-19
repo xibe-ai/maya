@@ -241,6 +241,33 @@ TEST_CASE("blend safety: a measured gradient draws every stop from the numbers")
           "unmeasured, the stops snap (no invented palette)");
 }
 
+// ── dim reaches the screen ──────────────────────────────────────────────
+//
+// Style::dim was dropped on the wire (a bare SGR 2 vanished dark inks on
+// Windows Terminal), so every soft label, hint and context line in xibe drew
+// at full strength. It is drawn in the ink now: measured, a blend toward the
+// ground that keeps 3:1; unmeasured, the colour's own faint (SGR 2).
+TEST_CASE("blend safety: dim is drawn, measured or as the terminal's faint") {
+    if (terminal_color_level() < 3) return;   // the depth is the environment's
+    theme::set_live(theme::native);
+    theme::clear_terminal_colors();
+    theme::set_terminal_colors(LitColor::rgb(220, 220, 220), LitColor::rgb(20, 20, 30));
+    StylePool pool;
+    (void)pool.retheme();
+    const auto id = pool.intern(Style{}.with_dim());
+    const std::string on = std::string{pool.sgr(id)};
+    CHECK(on.find("38;2;") != std::string::npos, "measured: dim ink is a real colour, got %s", on.c_str());
+    unsigned r = 0, g = 0, b = 0;
+    (void)std::sscanf(on.c_str() + on.find("38;2;") + 5, "%u;%u;%u", &r, &g, &b);
+    CHECK(r < 220 && r > 20, "between the ink and the canvas, got %u", r);
+    CHECK(oklab::contrast(LitColor::rgb(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b)),
+                          LitColor::rgb(20, 20, 30)) >= 2.95, "and still readable (3:1)");
+    theme::clear_terminal_colors();
+    (void)pool.retheme();
+    const std::string off = std::string{pool.sgr(id)};
+    CHECK(off.find("2;39") != std::string::npos, "unmeasured: the terminal's own faint, got %s", off.c_str());
+}
+
 // ── No answer: the terminal's own dimming ───────────────────────────────
 TEST_CASE("blend safety: unmeasured, a fade toward the canvas is the terminal's faint") {
     theme::clear_terminal_colors();
