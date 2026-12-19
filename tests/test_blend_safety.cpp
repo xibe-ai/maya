@@ -221,6 +221,26 @@ TEST_CASE("blend safety: a measured terminal blends native colours for real") {
     theme::clear_terminal_colors();
 }
 
+// ── A gradient is one ramp, ends included ───────────────────────────────
+//
+// Named ends beside RGB middles split as soon as the terminal draws a named
+// colour differently from what it reported: bold-as-bright drew a bold
+// magenta->blue ramp bright at both ends and dim between (rb's header).
+TEST_CASE("blend safety: a measured gradient draws every stop from the numbers") {
+    theme::clear_terminal_colors();
+    theme::set_terminal_colors(LitColor::rgb(220, 220, 220), LitColor::rgb(20, 20, 30));
+    theme::set_terminal_palette(4, LitColor::rgb(97, 175, 239));
+    theme::set_terminal_palette(5, LitColor::rgb(198, 120, 221));
+    const auto g = Gradient::two(LitColor::magenta(), LitColor::blue());
+    CHECK(same_color(g.at(0.0f), LitColor::rgb(198, 120, 221)), "t=0 is the measured magenta");
+    CHECK(same_color(g.at(1.0f), LitColor::rgb(97, 175, 239)), "t=1 is the measured blue");
+    const LitColor mid = g.at(0.5f);
+    CHECK(mid.kind() == ColorKind::Rgb && mid.r() > 97 && mid.r() < 198, "the middle is between them");
+    theme::clear_terminal_colors();
+    CHECK(same_color(Gradient::two(LitColor::magenta(), LitColor::blue()).at(0.2f), LitColor::magenta()),
+          "unmeasured, the stops snap (no invented palette)");
+}
+
 // ── No answer: the terminal's own dimming ───────────────────────────────
 TEST_CASE("blend safety: unmeasured, a fade toward the canvas is the terminal's faint") {
     theme::clear_terminal_colors();

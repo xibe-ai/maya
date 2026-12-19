@@ -32,6 +32,7 @@
 // which is one call longer and cannot be wrong.
 
 #include "color.hpp"
+#include "terminal_colors.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -58,10 +59,14 @@ struct Gradient {
     /// stops in RGB space. Empty → white; single stop → that stop.
     ///
     /// A stop with no channels (Named/Indexed/Default — what theme::native
-    /// states) is NOT projected and blended: to_rgb() would substitute our
-    /// idea of the palette for the user's, and on Default it guesses white,
-    /// which is the grey-on-grey failure on a light terminal. Such a pair
-    /// snaps to the nearer stop instead — same rule as anim::lerp.
+    /// states) is MEASURED: the terminal's own answer for it (OSC 10/11/4,
+    /// theme::measure), never our guess at the palette. When every stop is
+    /// measured, the whole ramp is drawn from those numbers, its two ends
+    /// included. A ramp whose ends are named and whose middle is RGB is not
+    /// one ramp: the terminal may draw the named ends differently from what
+    /// it reported (bold-as-bright turns bold magenta into bright magenta),
+    /// and the middle then reads as a dim dip. Unmeasured stops snap to the
+    /// nearer one, as before (anim::lerp's rule).
     [[nodiscard]] LitColor at(float t) const noexcept {
         if (stops.empty()) return LitColor::rgb(255, 255, 255);
         if (stops.size() == 1) return stops.front();
@@ -69,14 +74,13 @@ struct Gradient {
         t = std::clamp(t, 0.0f, 1.0f);
         const float scaled = t * static_cast<float>(stops.size() - 1);
         auto  i = static_cast<std::size_t>(scaled);
-        if (i >= stops.size() - 1) return stops.back();
-        const float frac = scaled - static_cast<float>(i);
+        float frac = scaled - static_cast<float>(i);
+        if (i >= stops.size() - 1) { i = stops.size() - 2; frac = 1.0f; }
 
-        if (!stops[i].has_channels() || !stops[i + 1].has_channels())
+        const LitColor a = theme::measure(stops[i]);
+        const LitColor b = theme::measure(stops[i + 1]);
+        if (!a.has_channels() || !b.has_channels())
             return frac < 0.5f ? stops[i] : stops[i + 1];
-
-        const LitColor a = stops[i];
-        const LitColor b = stops[i + 1];
         auto mix = [frac](uint8_t x, uint8_t y) -> uint8_t {
             const float v = static_cast<float>(x) +
                             (static_cast<float>(y) - static_cast<float>(x)) * frac;

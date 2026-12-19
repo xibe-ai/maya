@@ -28,15 +28,20 @@ namespace detail {
 // theme.hpp, so an unresolved slot would interpolate from white and wash
 // the ramp). After resolving, a stop may still have no channels — Named,
 // Indexed or Default, which is exactly what theme::native states — and
-// those are snapped to, not projected: to_rgb() on Default guesses white,
-// and on Named it substitutes the standard xterm table for whatever the
-// user actually remapped their palette to. A flat ramp in the user's own
-// colour beats a smooth one in a colour they never chose.
+// those are MEASURED (theme::measure: the terminal's own OSC 10/11/4
+// answer), never projected through to_rgb(), which guesses white for
+// Default and the xterm table for a palette the user remapped. Measured,
+// every character, the two ends too, comes from those numbers, so the ramp
+// is one ramp: named ends beside RGB middles break as soon as the terminal
+// draws a named colour differently (bold-as-bright). Unmeasured, the stops
+// snap: a flat ramp in the user's own colour beats a smooth one in a colour
+// they never chose.
 [[nodiscard]] inline Color lerp_color(Color from, Color to, float t) noexcept {
     const Theme& th = theme::live();
-    const LitColor a = th.resolve(from), b = th.resolve(to);
+    const LitColor ra = th.resolve(from), rb = th.resolve(to);
+    const LitColor a = theme::measure(ra), b = theme::measure(rb);
     if (!a.has_channels() || !b.has_channels())
-        return t < 0.5f ? Color{a} : Color{b};
+        return t < 0.5f ? Color{ra} : Color{rb};
     auto mix = [t](std::uint8_t x, std::uint8_t y) -> std::uint8_t {
         float v = static_cast<float>(x) + (static_cast<float>(y) - x) * t;
         return static_cast<std::uint8_t>(v + 0.5f);

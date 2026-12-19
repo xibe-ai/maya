@@ -21,7 +21,9 @@
 #include <vector>
 
 #include "../dsl.hpp"
+#include "../style/oklab.hpp"
 #include "../style/style.hpp"
+#include "../style/theme.hpp"
 
 namespace maya {
 
@@ -177,10 +179,17 @@ public:
 
 private:
     /// Pick a cell color at intensity t in [0,1]: low (dim) for cold,
-    /// high (bright) for hot. Avoids RGB blending so the terminal palette
-    /// drives the actual hues.
+    /// high (bright) for hot. Measured stops (the terminal's own colours,
+    /// theme::measure) blend in OKLab, every cell from the numbers so the
+    /// ramp is one ramp; unmeasured palette stops snap, so the terminal's
+    /// palette still drives the hues and nothing is guessed.
     [[nodiscard]] static Color interpolate(Color a, Color b, float t) {
-        return t < 0.5f ? a : b;
+        const Theme& th = theme::live();
+        const LitColor la = theme::measure(th.resolve(a));
+        const LitColor lb = theme::measure(th.resolve(b));
+        if (!la.has_channels() || !lb.has_channels()) return t < 0.5f ? a : b;
+        const LitColor m = oklab::mix(la, lb, std::clamp(static_cast<double>(t), 0.0, 1.0));
+        return Color::rgb(m.r(), m.g(), m.b());
     }
 };
 
