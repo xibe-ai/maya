@@ -36,7 +36,9 @@
 //
 // An effect that cannot be computed must become NO EFFECT, never a computed
 // wrong answer. Concretely: a blend with a channel-less endpoint returns one
-// of its endpoints unchanged.
+// of its endpoints unchanged, or (toward the canvas) the terminal's own
+// faint of it. It CAN be computed once the terminal has reported its
+// colours (OSC 10/11/4): then the ends are measured and blended for real.
 #include <maya/maya.hpp>
 #undef NDEBUG
 #include "agtest.hpp"
@@ -190,4 +192,43 @@ TEST_CASE("blend safety: theme::native survives every pairwise blend") {
         std::println("BasicColor::has_channels() and anim::lerp().");
     }
     CHECK(offenders.empty());
+}
+
+// ── Measured: the terminal told us its colours ──────────────────────────
+//
+// Under native a fade used to snap, so a graph's depth, a faded sparkline or
+// a tinted band was simply not drawn. When the terminal answers OSC 10/11/4
+// (maya asks at startup) the ends are its real colours and the blend is a
+// real one -- made of the user's palette, not maya's idea of it.
+TEST_CASE("blend safety: a measured terminal blends native colours for real") {
+    theme::clear_terminal_colors();
+    theme::set_terminal_colors(LitColor::rgb(220, 220, 220), LitColor::rgb(20, 20, 30));
+    theme::set_terminal_palette(2, LitColor::rgb(80, 200, 120));   // the user's green
+    const LitColor green = LitColor::green();
+    const LitColor canvas = LitColor::default_color();
+    const LitColor mid = anim::lerp(green, canvas, 0.5);
+    CHECK(mid.kind() == ColorKind::Rgb, "a measured fade is a real colour");
+    CHECK(mid.g() < 200 && mid.g() > 20 && mid.r() >= 20 && mid.r() < 80,
+          "between the user's green and the reported canvas, got rgb(%d,%d,%d)", mid.r(), mid.g(), mid.b());
+    const LitColor deeper = anim::lerp(green, canvas, 0.8);
+    CHECK(deeper.g() < mid.g(), "a deeper fade is darker: a gradient, not a step");
+    CHECK(same_color(anim::lerp(green, canvas, 0.0), green) && same_color(anim::lerp(green, canvas, 1.0), canvas),
+          "the ends stay the terminal's own named colours");
+    // unreported slots still have no numbers: no invented blend
+    const LitColor red_mix = anim::lerp(LitColor::red(), LitColor::rgb(0, 0, 0), 0.5);
+    CHECK(red_mix.kind() != ColorKind::Rgb || same_color(red_mix, LitColor::rgb(0, 0, 0)),
+          "an unreported palette slot is never guessed");
+    theme::clear_terminal_colors();
+}
+
+// ── No answer: the terminal's own dimming ───────────────────────────────
+TEST_CASE("blend safety: unmeasured, a fade toward the canvas is the terminal's faint") {
+    theme::clear_terminal_colors();
+    const LitColor got = anim::lerp(LitColor::green(), LitColor::default_color(), 0.5);
+    CHECK(got.kind() == ColorKind::Named && got.is_faint() && got.index() == 2,
+          "green faded toward the canvas is green, faint");
+    CHECK(got.fg_sgr() == "2;32", "faint ink is SGR 2 with the colour, got '%s'", got.fg_sgr().c_str());
+    CHECK(got.bg_sgr() == "49", "a faint ground is the canvas, got '%s'", got.bg_sgr().c_str());
+    CHECK(!LitColor::rgb(1, 2, 3).faint().is_faint(), "faint is for colours without channels");
+    CHECK(LitColor::green().faint() != LitColor::green(), "faint and full are different colours");
 }

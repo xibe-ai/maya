@@ -327,7 +327,15 @@ char* StylePool::append_resolved_sgr(char* p, const LitColor& themed, bool is_fg
 
     // Downgrade RGB / 256-color to what the terminal can render before
     // emitting (macOS Terminal.app is 256-only and drops 38;2 truecolor).
-    const LitColor c = themed.degrade(level);
+    LitColor c = themed.degrade(level);
+    // A faint colour (LitColor::faint): the terminal's own dimming. As ink,
+    // SGR 2 then the colour; as a ground, the canvas (49), which is the only
+    // way a terminal can draw a colour receding into it.
+    if (c.is_faint()) {
+        if (!is_fg) return write_uint_sgr(p, 49u);
+        *p++ = '2'; *p++ = ';';
+        c = c.unfaint();
+    }
     switch (c.kind()) {
         case ColorKind::Named: {
             int base = is_fg ? 30 : 40;
@@ -432,6 +440,27 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
     const Style& from = styles_[prev_id];
     const Style& to   = styles_[new_id];
 
+    const int level = active_color_level();
+    const Theme& th = theme::live();
+    auto effective_fg = [&](const Style& s) -> std::optional<LitColor> {
+        if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint()))
+            return readable_fg(s, th).degrade(level);
+        return std::nullopt;
+    };
+    const std::optional<LitColor> from_fg = effective_fg(from);
+    const std::optional<LitColor> to_fg   = effective_fg(to);
+
+    // Faint ink (SGR 2) and bold share their off switch: SGR 22 ends both.
+    // Wherever faint comes or goes, or bold changes beside it, the
+    // differential form cannot say it, so the new style is set whole.
+    {
+        const bool ff = from_fg && from_fg->is_faint(), tf = to_fg && to_fg->is_faint();
+        if ((ff || tf) && (ff != tf || from.bold != to.bold)) {
+            out.append(sgr_cache_[new_id]);
+            return;
+        }
+    }
+
     char buf[96];
     char* p = buf;
     *p++ = '\x1b'; *p++ = '[';
@@ -477,15 +506,6 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
     // comparing the RGBs emitted a `38;5;N` that repeated the pen exactly.
     // Measured on doom_fire at TERM=tmux-256color: 8% of all bytes on the
     // wire were such no-op SGRs.
-    const int level = active_color_level();
-    const Theme& th = theme::live();
-    auto effective_fg = [&](const Style& s) -> std::optional<LitColor> {
-        if (s.fg.has_value() && s.fg->kind() != Color::Kind::Default)
-            return readable_fg(s, th).degrade(level);
-        return std::nullopt;
-    };
-    const std::optional<LitColor> from_fg = effective_fg(from);
-    const std::optional<LitColor> to_fg   = effective_fg(to);
     if (from_fg != to_fg)
     {
         sep();
@@ -552,7 +572,7 @@ StylePool::Look StylePool::look_of(const Style& s) noexcept {
           (s.bold ? 1 : 0) | (s.italic ? 2 : 0) | (s.underline ? 4 : 0)
         | (s.inverse ? 8 : 0) | (s.strikethrough ? 16 : 0));
     if (level <= 0) return l;                 // monochrome: colours never reach the wire
-    if (s.fg.has_value() && s.fg->kind() != Color::Kind::Default)
+    if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint()))
         l.fg = readable_fg(s, th).degrade(level);
     if (s.bg.has_value()) {
         if (s.bg->kind() != Color::Kind::Default)
@@ -591,7 +611,8 @@ std::string StylePool::build_sgr(const Style& s) {
     // Color::Default is a sentinel meaning "occlude this cell but emit no
     // explicit color SGR" — preserves terminal background transparency
     // (e.g. Ghostty) while still letting the cell overdraw underlying glyphs.
-    if (s.fg.has_value() && s.fg->kind() != Color::Kind::Default) {
+    // A faint Default is the terminal's own ink, dimmed: 2;39.
+    if (s.fg.has_value() && (s.fg->kind() != Color::Kind::Default || s.fg->is_faint())) {
         *p++ = ';';
         p = append_resolved_sgr(p, readable_fg(s, theme::live()), true);
     }

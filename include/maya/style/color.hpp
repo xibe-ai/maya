@@ -430,6 +430,34 @@ public:
         return kind_ == Kind::Rgb;
     }
 
+    /// This colour at the terminal's own reduced intensity: SGR 2 (faint)
+    /// with it, the way a palette-only theme dims. A colour with channels
+    /// is dimmed by arithmetic (mix it toward its ground); one without
+    /// (Named, Indexed, Default: theme::native, the user's own palette)
+    /// cannot be, and snapping it to an endpoint loses the effect. Faint is
+    /// the terminal's answer to exactly that, applied to exactly the colour
+    /// the user chose, so the dimming is theirs too (kitty's dim_opacity,
+    /// Ghostty's faint-opacity, hand's colors.faint).
+    ///
+    /// As a FOREGROUND it emits SGR 2 before the colour. As a BACKGROUND a
+    /// faint colour is one receding into the canvas, which a terminal can
+    /// only draw as the canvas itself: it emits the default background.
+    ///
+    /// Stored in the green byte, which Named / Indexed / Default never use,
+    /// so equality and hashing tell faint from full for free and the type
+    /// stays four bytes. On Rgb, Unset and Slot it is a no-op.
+    [[nodiscard]] constexpr BasicColor faint() const noexcept {
+        if (kind_ != Kind::Named && kind_ != Kind::Indexed && kind_ != Kind::Default) return *this;
+        return BasicColor{kind_, r_, 1, b_};
+    }
+    /// The full-intensity colour of a faint() one (itself otherwise).
+    [[nodiscard]] constexpr BasicColor unfaint() const noexcept {
+        return is_faint() ? BasicColor{kind_, r_, 0, b_} : *this;
+    }
+    [[nodiscard]] constexpr bool is_faint() const noexcept {
+        return (kind_ == Kind::Named || kind_ == Kind::Indexed || kind_ == Kind::Default) && g_ != 0;
+    }
+
     /// Raw payload bytes, index-independent.
     ///
     /// NOT channels: for Named/Indexed this is a palette index, and for a
@@ -474,8 +502,9 @@ public:
             case Kind::Indexed: {
                 if (level >= 2) return *this;
                 detail::Rgb3 c = detail::xterm256_to_rgb(r_);
-                return LitColor{static_cast<AnsiColor>(
+                const LitColor n{static_cast<AnsiColor>(
                     color::nearest_16(c.r, c.g, c.b))};
+                return is_faint() ? n.faint() : n;
             }
             case Kind::Rgb:
                 if (level >= 2)
@@ -490,6 +519,7 @@ public:
 
     // Generate foreground SGR codes
     [[nodiscard]] std::string fg_sgr() const requires (R == Res::Lit) {
+        if (is_faint()) return "2;" + unfaint().fg_sgr();
         switch (kind_) {
             case Kind::Named: {
                 int code = r_ < 8 ? 30 + r_ : 90 + (r_ - 8);
@@ -513,6 +543,7 @@ public:
 
     // Generate background SGR codes
     [[nodiscard]] std::string bg_sgr() const requires (R == Res::Lit) {
+        if (is_faint()) return "49";   // receding into the canvas: the canvas
         switch (kind_) {
             case Kind::Named: {
                 int code = r_ < 8 ? 40 + r_ : 100 + (r_ - 8);
@@ -538,6 +569,7 @@ public:
     // -------------------------------------------------------------------------
 
     void append_fg_sgr(std::string& out) const requires (R == Res::Lit) {
+        if (is_faint()) { out += "2;"; unfaint().append_fg_sgr(out); return; }
         char buf[16];
         switch (kind_) {
             case Kind::Named: {
@@ -570,6 +602,7 @@ public:
     }
 
     void append_bg_sgr(std::string& out) const requires (R == Res::Lit) {
+        if (is_faint()) { out += "49"; return; }
         char buf[16];
         switch (kind_) {
             case Kind::Named: {

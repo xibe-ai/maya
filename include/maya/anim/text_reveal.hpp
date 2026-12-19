@@ -287,7 +287,13 @@ inline constexpr std::size_t kScrambleN =
         want_bold = t < 0.5;
     } else {
         const double t = ease::smoothstep((age_ms - 320) / 380.0);
-        col  = lerp(cool, th.resolve(Color::slot(ThemeSlot::Text)), t);
+        // toward the INK: under native Text is Default, which a blend reads as
+        // the canvas, so it is measured as the terminal's foreground here
+        // (no answer: the old step from cool to the text)
+        const LitColor text = th.resolve(Color::slot(ThemeSlot::Text));
+        const LitColor ink  = theme::measure(text);
+        col  = ink.has_channels() && (cool.has_channels() || theme::measure(cool).has_channels())
+                   ? lerp(cool, ink, t) : (t < 0.5 ? cool : text);
         want_dim  = true;
     }
     Style s = Style{}.with_fg(col);

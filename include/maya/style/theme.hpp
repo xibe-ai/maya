@@ -65,6 +65,7 @@
 #include "color.hpp"
 #include "oklab.hpp"
 #include "style.hpp"   // Style + live_color_resolver(), installed at the bottom
+#include "terminal_colors.hpp"   // TerminalColors, measure(): what the terminal reported
 
 namespace maya {
 
@@ -591,67 +592,9 @@ inline void set_live(Theme&& t) noexcept { set_live(static_cast<const Theme&>(t)
     return try_set_live(static_cast<const Theme&>(t));
 }
 
-// ============================================================================
-// Terminal colours — what the terminal itself reported at startup
-// ============================================================================
-// theme::native states no RGB: text and background are "the terminal's
-// default" and hues are ANSI palette entries, so nothing can be mixed from
-// them (tinted bands, panels, match highlights). At startup maya asks the
-// terminal for its foreground, background and 16-colour palette (OSC 10,
-// 11, 4) in the same round-trip it already makes. When the terminal
-// answers, measure() turns those into real RGB; when it doesn't, measure()
-// stays honest and returns the colour unmeasured.
-struct TerminalColors {
-    bool     have_fgbg = false;
-    LitColor fg = LitColor::rgb(0, 0, 0), bg = LitColor::rgb(0, 0, 0);
-    std::uint16_t have_palette = 0;           // bit i = palette[i] known
-    LitColor palette[16]{};
-    // Bumped on every change, so a theme completed against an older answer
-    // (completed() memoises) is recomputed rather than served stale.
-    std::uint32_t generation = 0;
-};
-namespace detail {
-inline TerminalColors& terminal_colors_slot() noexcept {
-    static TerminalColors tc;
-    return tc;
-}
-}  // namespace detail
-
-// Set once at startup, from the device's probe, before the first frame.
-inline void set_terminal_colors(LitColor fg, LitColor bg) noexcept {
-    auto& tc = detail::terminal_colors_slot();
-    tc.fg = fg; tc.bg = bg; tc.have_fgbg = true; ++tc.generation;
-}
-inline void set_terminal_palette(int index, LitColor rgb) noexcept {
-    if (index < 0 || index > 15) return;
-    auto& tc = detail::terminal_colors_slot();
-    tc.palette[index] = rgb;
-    tc.have_palette = static_cast<std::uint16_t>(tc.have_palette | (1u << index));
-    ++tc.generation;
-}
-// Forget everything the terminal reported (tests; a host that re-probes).
-inline void clear_terminal_colors() noexcept {
-    auto& tc = detail::terminal_colors_slot();
-    const std::uint32_t g = tc.generation + 1;
-    tc = TerminalColors{};
-    tc.generation = g;
-}
-[[nodiscard]] inline const TerminalColors& terminal_colors() noexcept {
-    return detail::terminal_colors_slot();
-}
-
-// `c` as real RGB, or `c` unchanged when that isn't known. `as_bg` picks
-// which default a Default colour means (the canvas or the ink).
-[[nodiscard]] inline LitColor measure(LitColor c, bool as_bg = false) noexcept {
-    if (c.has_channels()) return c;
-    const auto& tc = terminal_colors();
-    if (c.kind() == ColorKind::Default)
-        return tc.have_fgbg ? (as_bg ? tc.bg : tc.fg) : c;
-    if (c.kind() == ColorKind::Named && c.index() < 16
-        && (tc.have_palette & (1u << c.index())))
-        return tc.palette[c.index()];
-    return c;
-}
+// Terminal colours (TerminalColors, set_terminal_colors/palette,
+// terminal_colors(), measure()) live in terminal_colors.hpp, so the blend
+// itself (anim::lerp) can measure without this header.
 
 // ============================================================================
 // with_contrast_floor — lift a scheme's ink slots until they read

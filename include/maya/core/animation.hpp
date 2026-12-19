@@ -40,6 +40,7 @@
 
 #include "../style/color.hpp"
 #include "../style/oklab.hpp"
+#include "../style/terminal_colors.hpp"
 
 namespace maya::anim {
 
@@ -186,19 +187,38 @@ template <typename T>
 // every reasoning block under theme::native (xibe #45). Default was
 // worse: rgb(0,0,0), literal black.
 //
-// The fix is not to project. `native` states Named and Default slots on
-// PURPOSE — that is how the user's own palette, and their own contrast
-// choices, reach the screen. Projecting bright_black through the standard
-// xterm table would paint OUR idea of grey over THEIR remapped one, and
-// projecting Default is not even well-defined (to_rgb() guesses white).
+// Projecting through the standard xterm table would paint OUR idea of grey
+// over the user's remapped one. But the TERMINAL says what its colours are:
+// maya asks at startup (OSC 10/11/4, terminal_colors.hpp), so a channel-less
+// end is MEASURED against that answer and the blend is real -- the same
+// gradients, fades and tints every RGB theme gets, made of the user's own
+// colours. A Default end of a blend is the canvas (the terminal's
+// background): fades and tints run toward or out of it. A blend toward the
+// terminal's INK names it: lerp(c, theme::measure(default_color())).
+// The ends themselves (t = 0 or 1) come back as given, so a full-strength
+// colour stays the terminal's palette entry.
 //
-// So a blend against a channel-less endpoint degrades to NO BLEND: snap to
-// whichever endpoint the parameter is nearer. The effect is lost; the
-// colour stays honest, stays the user's, and stays visible. An effect that
-// cannot be computed must become no effect, never a computed wrong answer.
+// No answer (a 16/256-colour terminal, none sent): a fade toward or out of
+// the canvas is the terminal's own dimming, the colour faint (SGR 2,
+// LitColor::faint; as a background that is the canvas). Anything else
+// degrades to NO BLEND, snapping to the nearer end: an effect that cannot
+// be computed becomes no effect, never a computed wrong answer.
 [[nodiscard]] inline LitColor lerp(LitColor a, LitColor b, double t) noexcept {
-    if (!a.has_channels() || !b.has_channels())
+    if (!a.has_channels() || !b.has_channels()) {
+        if (t <= 0.0) return a;
+        if (t >= 1.0) return b;
+        const LitColor ma = theme::measure(a, /*as_bg=*/true);
+        const LitColor mb = theme::measure(b, /*as_bg=*/true);
+        if (ma.has_channels() && mb.has_channels()) return lerp(ma, mb, t);
+        const bool ca = a.kind() == ColorKind::Default && !a.is_faint();
+        const bool cb = b.kind() == ColorKind::Default && !b.is_faint();
+        if (ca != cb) {
+            const LitColor ink = ca ? b : a;
+            const double share = ca ? t : 1.0 - t;   // how much of the ink is left
+            return share >= 0.9 ? ink : ink.faint();
+        }
         return t < 0.5 ? a : b;
+    }
     // In OKLab: a fade between two hues stays on hue and moves evenly,
     // instead of dipping through grey or purple halfway as sRGB does.
     if (a.kind() == ColorKind::Rgb && b.kind() == ColorKind::Rgb)

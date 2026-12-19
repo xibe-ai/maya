@@ -153,6 +153,13 @@ std::string StyleApplier::apply(const Style& s) {
 }
 
 std::string StyleApplier::transition(const Style& prev, const Style& next) {
+    // faint ink (LitColor::faint, SGR 2) ends only with SGR 22, which ends
+    // bold too: wherever it comes or goes, or bold changes beside it, reset
+    const auto faint_needs_reset = [](const Style& a, const Style& b) {
+        const bool af = a.fg && theme::live().resolve(*a.fg).is_faint();
+        const bool bf = b.fg && theme::live().resolve(*b.fg).is_faint();
+        return (af || bf) && (af != bf || a.bold != b.bold);
+    };
     if (prev == next) return {};
 
     // Check if any attribute was turned off — requires a full reset.
@@ -165,7 +172,8 @@ std::string StyleApplier::transition(const Style& prev, const Style& next) {
     }
     needs_reset = needs_reset
                || (prev.fg.has_value() && !next.fg.has_value())
-               || (prev.bg.has_value() && !next.bg.has_value());
+               || (prev.bg.has_value() && !next.bg.has_value())
+               || faint_needs_reset(prev, next);
 
     if (needs_reset) {
         std::string out;
@@ -231,6 +239,11 @@ void StyleApplier::apply_to(const Style& s, std::string& out) {
 }
 
 void StyleApplier::transition_to(const Style& prev, const Style& next, std::string& out) {
+    const auto faint_needs_reset = [](const Style& a, const Style& b) {   // see transition()
+        const bool af = a.fg && theme::live().resolve(*a.fg).is_faint();
+        const bool bf = b.fg && theme::live().resolve(*b.fg).is_faint();
+        return (af || bf) && (af != bf || a.bold != b.bold);
+    };
     if (prev == next) return;
 
     bool needs_reset = false;
@@ -242,7 +255,8 @@ void StyleApplier::transition_to(const Style& prev, const Style& next, std::stri
     }
     needs_reset = needs_reset
                || (prev.fg.has_value() && !next.fg.has_value())
-               || (prev.bg.has_value() && !next.bg.has_value());
+               || (prev.bg.has_value() && !next.bg.has_value())
+               || faint_needs_reset(prev, next);
 
     if (needs_reset) {
         out += "\x1b[0m";
