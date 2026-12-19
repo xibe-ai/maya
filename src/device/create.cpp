@@ -226,9 +226,12 @@ auto Device::create(Options cfg) -> Result<Device> {
         if (want_cpr)  ask += "\x1b[6n";
         if (want_5522) ask += "\x1b[?5522$p";
         if (want_colors) {
-            ask += "\x1b]10;?\x1b\\\x1b]11;?\x1b\\";
-            for (int k = 0; k < 16; ++k)
-                ask += "\x1b]4;" + std::to_string(k) + ";?\x1b\\";
+            ask += theme::terminal_colors_query();
+            // And keep them current: DEC mode 2031 has the terminal report
+            // (CSI ? 997 ; Ps n) when its colour scheme changes, and the
+            // screen asks again then. Unknown modes are ignored.
+            ask += "\x1b[?2031h";
+            rt.colors_live_ = true;
         }
         ask += "\x1b[c";   // DA1 fence: every terminal answers, last
         (void)platform::io_write_all(output_h, ask);

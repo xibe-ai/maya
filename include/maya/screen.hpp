@@ -94,6 +94,7 @@ public:
     [[nodiscard]] Result<std::vector<Event>> read() {
         auto evs = rt_->read_events();
         if (const int acks = rt_->take_acks(); acks > 0) on_acks(acks);
+        follow_terminal_colors(evs ? &*evs : nullptr);
         if (!evs) return evs;
         // Input the DEVICE owns, done here so every runtime gets it:
         //
@@ -126,6 +127,12 @@ public:
 
     /// Call after SIGWINCH: re-reads the size and invalidates the frame.
     void on_resize() { rt_->handle_resize(); }
+
+    /// The terminal's colours changed since the last call (a reply to a
+    /// re-ask landed, theme::terminal_colors().generation moved). The
+    /// screen has already re-themed and dropped its caches; a runtime
+    /// should draw a frame even if the program's model did not change.
+    [[nodiscard]] bool take_colors_changed() noexcept { return std::exchange(colors_changed_, false); }
 
     /// A partial sequence is waiting for its next byte (a lone ESC could be
     /// the Escape key or the start of an arrow key). Ask again after
@@ -308,6 +315,27 @@ public:
 private:
     explicit Screen(detail::Device rt) : rt_(std::make_unique<detail::Device>(std::move(rt))) {
         rt_->publish_theme_slot();
+        colors_seen_ = theme::terminal_colors().generation;
+    }
+
+    // Keep theme::terminal_colors() current (see terminal_colors.hpp): ask
+    // again on a colour-scheme report (mode 2031) or when the window gains
+    // focus (terminals without 2031, and a theme changed from elsewhere),
+    // and re-theme once a reply changed anything.
+    void follow_terminal_colors(const std::vector<Event>* evs) {
+        if (rt_->colors_live()) {
+            bool ask = rt_->take_scheme_reports() > 0;
+            if (!ask && evs && theme::terminal_answered())
+                for (const auto& e : *evs)
+                    if (const auto* f = std::get_if<FocusEvent>(&e); f && f->focused) { ask = true; break; }
+            if (ask) rt_->emit_host_sequence(theme::terminal_colors_query());
+        }
+        if (const auto gen = theme::terminal_colors().generation; gen != colors_seen_) {
+            colors_seen_ = gen;
+            rt_->on_terminal_colors_changed();
+            invalidate();
+            colors_changed_ = true;
+        }
     }
 
     // Anything that repaints from scratch must defeat the hash gate.
@@ -359,6 +387,8 @@ private:
     int               acks_seen_ = 0;
     int               strikes_   = 0;
     bool              flow_on_   = true;
+    std::uint32_t     colors_seen_    = 0;      // terminal_colors().generation drawn with
+    bool              colors_changed_ = false;  // ... and it moved: a frame is owed
 
     // Gather the draw's outputs from where the view layer leaves them. This
     // is the ONE place those globals are read, so no runtime has to.

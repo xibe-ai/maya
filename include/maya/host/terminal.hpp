@@ -140,6 +140,10 @@ public:
         if (auto fresh = term_.read(); !fresh) { cx.stop(70); return; }
         else events.insert(events.end(), std::make_move_iterator(fresh->begin()),
                            std::make_move_iterator(fresh->end()));
+        // The terminal's colours changed (a reply to the screen's re-ask):
+        // it has re-themed; draw, even though the model did not move.
+        if constexpr (requires { term_.take_colors_changed(); })
+            if (term_.take_colors_changed()) dirty_ = true;
         // The read ended inside a sequence (a lone ESC so far): note when, so
         // wait_hint() can wake us to resolve it if no more bytes come.
         // Stamp only the START of a pending run: a later read (the frame ack,

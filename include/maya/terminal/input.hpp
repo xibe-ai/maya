@@ -215,9 +215,14 @@ public:
     [[nodiscard]] int take_acks() noexcept { return std::exchange(acks_, 0); }
     [[nodiscard]] int peek_acks() const noexcept { return acks_; }
 
+    /// Colour-scheme reports received (`CSI ? 997 ; Ps n`, DEC mode 2031)
+    /// since the last call: the terminal's colours changed, ask again.
+    [[nodiscard]] int take_scheme_reports() noexcept { return std::exchange(scheme_reports_, 0); }
+
 private:
     using clock = std::chrono::steady_clock;
     int acks_ = 0;
+    int scheme_reports_ = 0;
     // Inactivity deadlines per pending state — see flush_timeout() docs.
     static constexpr auto escape_timeout_ = std::chrono::milliseconds(50);
     static constexpr auto kOscTimeout     = std::chrono::milliseconds(1000);

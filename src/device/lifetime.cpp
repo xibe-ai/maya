@@ -125,6 +125,10 @@ auto Device::cleanup() -> Status {
         (void)platform::io_write_all(output_handle_, ansi::kitty_keyboard_pop);
         kitty_kbd_enabled_ = false;
     }
+    if (colors_live_ && output_handle_ != platform::invalid_handle) {
+        (void)platform::io_write_all(output_handle_, "\x1b[?2031l");
+        colors_live_ = false;
+    }
     // Give the window its old title back (saved at create).
     if (title_pushed_ && output_handle_ != platform::invalid_handle) {
         (void)platform::io_write_all(output_handle_, "\x1b[23;0t");
@@ -178,6 +182,10 @@ Device::~Device() {
         (void)platform::io_write_all(output_handle_, ansi::kitty_keyboard_pop);
         kitty_kbd_enabled_ = false;
     }
+    if (colors_live_ && output_handle_ != platform::invalid_handle) {
+        (void)platform::io_write_all(output_handle_, "\x1b[?2031l");
+        colors_live_ = false;
+    }
     // Give the window its old title back (saved at create).
     if (title_pushed_ && output_handle_ != platform::invalid_handle) {
         (void)platform::io_write_all(output_handle_, "\x1b[23;0t");
@@ -221,6 +229,7 @@ Device::Device(Device&& o) noexcept
     hover_motion_  = std::exchange(o.hover_motion_, false);
     title_pushed_  = std::exchange(o.title_pushed_, false);
     kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
+    colors_live_   = std::exchange(o.colors_live_, false);
 }
 
 Device& Device::operator=(Device&& o) noexcept {
@@ -256,6 +265,7 @@ Device& Device::operator=(Device&& o) noexcept {
         hover_motion_      = std::exchange(o.hover_motion_, false);
         title_pushed_      = std::exchange(o.title_pushed_, false);
         kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
+        colors_live_       = std::exchange(o.colors_live_, false);
     }
     return *this;
 }

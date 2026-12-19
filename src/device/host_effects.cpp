@@ -229,6 +229,8 @@ void Device::suspend(const std::function<void()>& fn) {
     // The child (pager / editor) must see the terminal's native key encoding.
     if (kitty_kbd_enabled_ && output_handle_ != platform::invalid_handle)
         (void)platform::io_write_all(output_handle_, ansi::kitty_keyboard_pop);
+    if (colors_live_ && output_handle_ != platform::invalid_handle)
+        (void)platform::io_write_all(output_handle_, "\x1b[?2031l");
 
     // Drop O_NONBLOCK for the child — it shares the open file
     // description and pagers / bulk writers don't expect EAGAIN.
@@ -252,6 +254,12 @@ void Device::suspend(const std::function<void()>& fn) {
     // Re-negotiate the kitty keyboard protocol for our own input.
     if (kitty_kbd_enabled_ && output_handle_ != platform::invalid_handle)
         (void)platform::io_write_all(output_handle_, ansi::kitty_keyboard_push);
+    // Colour-scheme reports back on, and ask again: the child (an editor
+    // with its own theme switch) may have left the terminal recoloured.
+    if (colors_live_ && output_handle_ != platform::invalid_handle) {
+        (void)platform::io_write_all(output_handle_, "\x1b[?2031h");
+        (void)platform::io_write_all(output_handle_, theme::terminal_colors_query());
+    }
 
     // ── Re-anchor rendering ──
     fs_coherence_ = coherent::Divergent{};

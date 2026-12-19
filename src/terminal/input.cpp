@@ -1,4 +1,5 @@
 #include "maya/terminal/input.hpp"
+#include "maya/style/terminal_colors.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -721,6 +722,10 @@ void InputParser::parse_csi(std::vector<Event>& events) {
     // one is drop it. Silence is the contract — never invent input the user
     // did not type.
     if (!params_str.empty() && params_str.front() == '?') {
+        // `CSI ? 997 ; Ps n`: the terminal's colour scheme changed (DEC mode
+        // 2031, which the device turns on). Counted; the screen asks for
+        // the new colours.
+        if (final_byte == 'n' && params_str.substr(0, 5) == "?997;") ++scheme_reports_;
         buf_.clear();
         return;
     }
@@ -1058,6 +1063,11 @@ void InputParser::parse_osc([[maybe_unused]] std::vector<Event>& events) {
         parse_osc5522(body.substr(5), events);
         return;
     }
+
+    // OSC 10 / 11 / 4: the terminal's colours, in reply to the device's
+    // question (startup, a scheme report, a focus-in). Taken whenever they
+    // arrive, so one that missed the startup window still counts.
+    if (theme::take_color_reply(body)) return;
 
     // OSC 52 — clipboard. A READ response looks like
     //   52 ; <selection> ; <base64-of-clipboard-bytes>

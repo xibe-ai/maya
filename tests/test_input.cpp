@@ -1061,3 +1061,28 @@ TEST_CASE("input escape key racing a frame ack") {
     }
     std::println("PASS\n");
 }
+
+TEST_CASE("input colour replies and scheme reports are taken, never typed") {
+    theme::clear_terminal_colors();
+    InputParser p;
+    // OSC 11 with 4 hex digits (xterm), OSC 10 with 2 (BEL), OSC 4 #RRGGBB.
+    auto ev = p.feed("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b]10;rgb:cd/d6/f4\x07\x1b]4;2;#a6e3a1\x1b\\");
+    assert(ev.empty());
+    const auto& tc = theme::terminal_colors();
+    assert(tc.have_fgbg && tc.bg == LitColor::rgb(30, 30, 46) && tc.fg == LitColor::rgb(205, 214, 244));
+    assert((tc.have_palette & (1u << 2)) && tc.palette[2] == LitColor::rgb(166, 227, 161));
+    // The same answer again is not news; a different one is.
+    const auto gen = tc.generation;
+    (void)p.feed("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b]4;2;rgb:a6/e3/a1\x1b\\");
+    assert(tc.generation == gen);
+    (void)p.feed("\x1b]11;rgb:ffff/ffff/ffff\x1b\\");
+    assert(tc.generation != gen && tc.bg == LitColor::rgb(255, 255, 255));
+    // Mode 2031: a scheme report is counted and swallowed.
+    ev = p.feed("\x1b[?997;2n");
+    assert(ev.empty() && p.take_scheme_reports() == 1 && p.take_scheme_reports() == 0);
+    // Malformed or foreign specs change nothing.
+    const auto g2 = tc.generation;
+    (void)p.feed("\x1b]10;rgb:zz/00/00\x1b\\\x1b]4;99;rgb:00/00/00\x1b\\");
+    assert(tc.generation == g2);
+    theme::clear_terminal_colors();
+}

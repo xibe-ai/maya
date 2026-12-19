@@ -1035,6 +1035,10 @@ private:
     // True once the window title was saved with the xterm title stack
     // (CSI 22;0t) before we set ours, so exit pops it back (CSI 23;0t).
     bool          title_pushed_       = false;
+    // True once the terminal's colours were asked for and DEC mode 2031
+    // (colour-scheme reports) turned on: exit turns it back off, and the
+    // screen asks again on a report or a focus-in (terminal_colors.hpp).
+    bool          colors_live_        = false;
 
 public:
     /// The terminal's input handle. The host (<maya/host/run.hpp>) watches it with
@@ -1049,6 +1053,15 @@ public:
     /// Frame acknowledgements the parser saw since the last call (see
     /// InputParser::take_acks and maya::Screen's flow control).
     [[nodiscard]] int take_acks() noexcept { return parser_.take_acks(); }
+
+    /// The terminal's colours are being followed (asked for at startup, mode
+    /// 2031 on); see theme::terminal_colors().
+    [[nodiscard]] bool colors_live() const noexcept { return colors_live_; }
+    /// Colour-scheme reports since the last call (InputParser).
+    [[nodiscard]] int take_scheme_reports() noexcept { return parser_.take_scheme_reports(); }
+    /// The terminal's colours changed under the running program: re-theme,
+    /// so palettes projected from them and cached components are rebuilt.
+    void on_terminal_colors_changed() { on_theme_changed(theme_); }
 
     /// Push bytes the tty refused earlier (the tail of a frame too big for
     /// the pty buffer). True when nothing is left.
