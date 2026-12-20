@@ -27,6 +27,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -62,15 +63,10 @@ namespace thinking_detail {
     return static_cast<double>(hash(x) >> 11) * (1.0 / 9007199254740992.0);
 }
 
-// a → b by t in OKLab; the nearer end when either can't be measured.
+// a → b by t in OKLab, measured by role; unmeasured, a fade into the canvas
+// is the terminal's faint and anything else snaps (theme::blend).
 [[nodiscard]] inline Color mix(Color a, Color b, double t) noexcept {
-    t = std::clamp(t, 0.0, 1.0);
-    const Theme& th = theme::live();
-    const LitColor la = theme::measure(th.resolve(a));
-    const LitColor lb = theme::measure(th.resolve(b));
-    if (la.kind() != ColorKind::Rgb || lb.kind() != ColorKind::Rgb) return t < 0.5 ? a : b;
-    const LitColor m = oklab::mix(la, lb, t);
-    return Color::rgb(m.r(), m.g(), m.b());
+    return theme::blend(a, b, std::clamp(t, 0.0, 1.0));
 }
 
 inline const Color kMuted = Color::slot(ThemeSlot::Muted);
@@ -148,6 +144,8 @@ inline void tail(Row& r, const ThinkingFrame& f, Style word_st, int lead = 2) {
 }
 
 constexpr std::string_view kBlocks[8] = {"▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"};
+
+[[nodiscard]] inline Color hue_at(double p);   // the theme's hues as a loop, below
 
 // ── the styles ─────────────────────────────────────────────────────────
 
@@ -244,7 +242,10 @@ inline Element wave(const ThinkingFrame& f) {
     for (int c = 0; c < art; ++c) {
         const double v = (std::sin(c * 0.42 - t) + std::sin(c * 0.17 - t * 0.6) * 0.5 + 1.5) / 3.0;
         const int lvl = std::clamp(static_cast<int>(v * 8.0), 0, 7);
-        r.put(kBlocks[lvl], Style{}.with_fg(mix(kMuted, f.accent, lvl / 7.0)));
+        // A rainbow riding the swell: hue drifts along the row, crests burn bright.
+        const Color hue = hue_at(c * 0.09 + t * 0.06);
+        r.put(kBlocks[lvl], Style{}.with_fg(lvl >= 7 ? mix(hue, kText, 0.35)
+                                                     : mix(kBg, hue, 0.35 + 0.65 * lvl / 7.0)));
     }
     tail(r, f, word_style(f));
     return std::move(r).build();
@@ -283,7 +284,11 @@ inline Element bars(const ThinkingFrame& f) {
         const double p  = unit(static_cast<std::uint64_t>(i) * 7 + 3) * 6.283;
         const double v = (std::sin(t * s1 + p) * 0.6 + std::sin(t * s2 + p * 1.7) * 0.4 + 1.0) / 2.0;
         const int lvl = std::clamp(static_cast<int>(v * 8.0), 0, 7);
-        r.put(kBlocks[lvl], Style{}.with_fg(mix(kMuted, f.accent, 0.3 + 0.7 * lvl / 7.0)));
+        // A real meter: green in the body, amber climbing, red in the peaks.
+        const Color lo = Color::slot(ThemeSlot::Success), mid = Color::slot(ThemeSlot::Warning),
+                    hi = Color::slot(ThemeSlot::Error);
+        const Color col = lvl < 4 ? mix(lo, mid, lvl / 4.0) : mix(mid, hi, (lvl - 4) / 3.0);
+        r.put(kBlocks[lvl], Style{}.with_fg(col).with_bold(lvl >= 6));
         if (i + 1 < n) r.gap(1);
     }
     tail(r, f, word_style(f));
@@ -350,69 +355,6 @@ inline Element flow(const ThinkingFrame& f) {
             const double k = (d >= 0 && d <= seg) ? std::sin(d / seg * 3.14159) : 0.0;
             r.put(k > 0.05 ? "━" : "─", Style{}.with_fg(k > 0.05 ? mix(kMuted, f.accent, k) : mix(kBg, kMuted, 0.5)));
         }
-    }
-    tail(r, f, word_style(f));
-    return std::move(r).build();
-}
-
-// A heart monitor: the beat drawn left to right, older ink fading.
-inline Element pulse(const ThinkingFrame& f) {
-    static constexpr std::string_view kBeat[] = {
-        "─", "─", "─", "─", "─", "⎻", "⎺", "⎽", "─", "⎼", "─", "─", "─", "─", "─", "─"};
-    Row r{f.width};
-    r.gap(2);
-    const int art = art_cols(f, 12, 32);
-    if (art > 0) {
-        const int head = static_cast<int>((f.now_ms / 55) % art);
-        for (int c = 0; c < art; ++c) {
-            const int age = (head - c + art) % art;   // 0 = just drawn
-            const double k = 1.0 - static_cast<double>(age) / art;
-            const auto g = c == head ? std::string_view{"●"} : kBeat[c % 16];
-            r.put(g, Style{}.with_fg(age == 0 ? kText : mix(kBg, f.accent, k * k)).with_bold(c == head));
-        }
-    }
-    tail(r, f, word_style(f));
-    return std::move(r).build();
-}
-
-// A comet crossing the row, a tail of fading dust behind it.
-inline Element comet(const ThinkingFrame& f) {
-    static constexpr std::string_view kTail[] = {"•", "∙", "∙", "·", "·", "·"};
-    Row r{f.width};
-    r.gap(2);
-    const int art = art_cols(f, 12, 30);
-    if (art > 0) {
-        const int head = static_cast<int>((f.now_ms / 38) % (art + 10)) - 2;
-        for (int c = 0; c < art; ++c) {
-            const int behind = head - c;
-            if (behind == 0) r.put("✦", Style{}.with_fg(kText).with_bold());
-            else if (behind > 0 && behind <= 6)
-                r.put(kTail[behind - 1], Style{}.with_fg(mix(kBg, f.accent, 1.0 - behind / 7.0)));
-            else r.put(" ", Style{});
-        }
-    }
-    tail(r, f, word_style(f));
-    return std::move(r).build();
-}
-
-// A ball bouncing between two walls, easing at each.
-inline Element pong(const ThinkingFrame& f) {
-    Row r{f.width};
-    r.gap(2);
-    const int art = art_cols(f, 8, 16);
-    if (art > 0) {
-        const int inner = art - 2;
-        double p = std::fmod(static_cast<double>(f.now_ms) / 1800.0, 1.0);
-        p = p < 0.5 ? p * 2 : 2 - p * 2;               // there and back
-        p = 0.5 - std::cos(p * 3.14159) / 2;           // ease at the walls
-        const int pos = static_cast<int>(std::lround(p * (inner - 1)));
-        const Style wall = Style{}.with_fg(kMuted);
-        r.put("▕", wall);
-        for (int c = 0; c < inner; ++c) {
-            if (c == pos) r.put("●", Style{}.with_fg(f.accent).with_bold());
-            else r.put("·", Style{}.with_fg(mix(kBg, kMuted, 0.45)));
-        }
-        r.put("▏", wall);
     }
     tail(r, f, word_style(f));
     return std::move(r).build();
@@ -849,10 +791,11 @@ inline Element fireworks(const ThinkingFrame& f) {
     if (art > 0) {
         std::vector<Cell> cells(at(art));
         const double now = static_cast<double>(f.now_ms);
+        // x is in dots, two to a cell: sparks use both braille columns.
         auto light = [&](int x, int y, double lum, Color c) {
-            if (x < 0 || x >= art || lum <= 0) return;
-            Cell& cell = cells[at(x)];
-            cell.bits = static_cast<std::uint8_t>(cell.bits | kBrL[std::clamp(y, 0, 3)]);
+            if (x < 0 || x >= 2 * art || lum <= 0) return;
+            Cell& cell = cells[at(x / 2)];
+            cell.bits = static_cast<std::uint8_t>(cell.bits | (x % 2 ? kBrR : kBrL)[std::clamp(y, 0, 3)]);
             if (lum > cell.lum) { cell.lum = lum; cell.hue = c; }
         };
         for (int s = 0; s < 3; ++s) {
@@ -860,18 +803,19 @@ inline Element fireworks(const ThinkingFrame& f) {
             const double clock = (now + unit(h + 1) * 5000.0) / (1700.0 + unit(h) * 900.0);
             const auto shot = static_cast<std::uint64_t>(clock);
             const double p = frac(clock);
-            const int cx = 3 + static_cast<int>(unit(h + shot * 31) * std::max(1, art - 6));
+            const int cx = 6 + static_cast<int>(unit(h + shot * 31) * std::max(1, 2 * art - 12));
             const Color hue = hue_at(unit(h + shot * 31 + 1) * 4.0);
             if (p < 0.22) {   // the shell climbing
                 light(cx, 3 - static_cast<int>(p / 0.22 * 4.0), 0.9, mix(f.accent, kText, 0.5));
                 continue;
             }
             const double q = (p - 0.22) / 0.78;
-            const double reach = 4.0 + unit(h + shot * 31 + 2) * 5.0;
-            const int y = static_cast<int>(q * q * 4.0);   // sparks sag as they fall
-            for (int k = 1; k <= 3; ++k) {
-                const double d = reach * k / 3.0 * (1.0 - (1.0 - q) * (1.0 - q));
+            const double reach = 8.0 + unit(h + shot * 31 + 2) * 10.0;
+            const int sag = static_cast<int>(q * q * 4.0);   // sparks sag as they fall
+            for (int k = 1; k <= 5; ++k) {
+                const double d = reach * k / 5.0 * (1.0 - (1.0 - q) * (1.0 - q));
                 const int dx = static_cast<int>(std::lround(d));
+                const int y = sag + (k % 2 ? 0 : -1) + (k == 5 ? 1 : 0);   // a spray, not a line
                 light(cx - dx, y, 1.0 - q, hue);
                 light(cx + dx, y, 1.0 - q, hue);
             }
@@ -1143,7 +1087,9 @@ inline Element fractal(const ThinkingFrame& f) {
         const double scale = 3.2 * zoom / art;            // one pixel, in the complex plane
         const double cre = -0.743643887037151, cim = 0.131825904205330;
         const int kMax = 250 + static_cast<int>(p * 950.0);
-        auto ink = [&](double x, double y) {
+        // nullopt inside the set: that pixel is the canvas, never an ink
+        // (the Background slot painted as ink is the TEXT colour under native).
+        auto ink = [&](double x, double y) -> std::optional<Color> {
             double zr = 0, zi = 0;
             int n = 0;
             for (; n < kMax && zr * zr + zi * zi < 16.0; ++n) {
@@ -1151,15 +1097,19 @@ inline Element fractal(const ThinkingFrame& f) {
                 zi = 2 * zr * zi + y;
                 zr = nz;
             }
-            if (n == kMax) return kBg;   // inside the set
+            if (n == kMax) return std::nullopt;   // inside the set
             const double smooth = std::max(1.0, n + 1 - std::log2(std::log2(zr * zr + zi * zi) / 2.0));
             return mix(kBg, hue_at(smooth * 0.05 + t * 0.4), std::min(1.0, 0.35 + std::log2(smooth) / 8.0));
         };
         for (int c = 0; c < art; ++c) {
             const double x = cre + (c - art / 2.0) * scale;
             const double env = edge_fade(c, art, 3.0);
-            r.put("▀", Style{}.with_fg(mix(kBg, ink(x, cim - scale / 2), env))
-                               .with_bg(mix(kBg, ink(x, cim + scale / 2), env)));
+            const auto top = ink(x, cim - scale / 2), bot = ink(x, cim + scale / 2);
+            if (top && bot)
+                r.put("\xe2\x96\x80", Style{}.with_fg(mix(kBg, *top, env)).with_bg(mix(kBg, *bot, env)));
+            else if (top) r.put("\xe2\x96\x80", Style{}.with_fg(mix(kBg, *top, env)));
+            else if (bot) r.put("\xe2\x96\x84", Style{}.with_fg(mix(kBg, *bot, env)));
+            else          r.put(" ", Style{});
         }
     }
     tail(r, f, word_style(f));
@@ -1189,7 +1139,7 @@ inline Element rocket(const ThinkingFrame& f) {
             }
             // stars in three layers, nearer ones streaking past faster
             std::string_view g = " ";
-            Color col = kBg;
+            std::optional<Color> col;
             for (int layer = 0; layer < 3; ++layer) {
                 const double speed = 4.0 + layer * 7.0;
                 const double pos = c + t * speed;
@@ -1199,7 +1149,7 @@ inline Element rocket(const ThinkingFrame& f) {
                 g = layer == 2 ? "─" : layer == 1 ? "∙" : "·";
                 col = mix(kBg, kText, 0.3 + layer * 0.25);
             }
-            r.put(g, Style{}.with_fg(col));
+            r.put(g, col ? Style{}.with_fg(*col) : Style{});
         }
     }
     tail(r, f, word_style(f));
@@ -1280,6 +1230,660 @@ inline Element gravity(const ThinkingFrame& f) {
     return std::move(r).build();
 }
 
+// ── the wild ones ──────────────────────────────────────────────────────
+
+// A braille canvas: two dots wide and four tall per cell, each cell in the
+// hue of its brightest dot.
+struct Dots {
+    int art;
+    std::vector<std::uint8_t> bits;
+    std::vector<double> lum;
+    std::vector<Color> hue;
+    Dots(int a, Color base)
+        : art(std::max(0, a)), bits(at(art), 0), lum(at(art), 0.0), hue(at(art), base) {}
+    [[nodiscard]] int px() const noexcept { return 2 * art; }
+    void set(int x, int y, double l, Color h) {
+        if (x < 0 || x >= px() || y < 0 || y > 3 || l <= 0.0) return;
+        const auto c = at(x / 2);
+        bits[c] = static_cast<std::uint8_t>(bits[c] | (x % 2 ? kBrR : kBrL)[y]);
+        if (l > lum[c]) { lum[c] = l; hue[c] = h; }
+    }
+    [[nodiscard]] bool lit(int c) const noexcept { return c >= 0 && c < art && bits[at(c)] != 0; }
+    void erase(int c) { if (c >= 0 && c < art) { bits[at(c)] = 0; lum[at(c)] = 0.0; } }
+    // One cell; false (and nothing drawn) when it is dark.
+    bool draw_cell(Row& r, int c, double floor = 0.3) const {
+        if (!lit(c)) return false;
+        const double l = std::min(1.0, lum[at(c)]);
+        const Color col = l > 0.92 ? mix(hue[at(c)], kText, 0.45)
+                                   : mix(kBg, hue[at(c)], floor + (1.0 - floor) * l);
+        r.put(utf8(0x2800 + bits[at(c)]), Style{}.with_fg(col).with_bold(l > 0.8));
+        return true;
+    }
+    void draw(Row& r, double floor = 0.3) const {
+        for (int c = 0; c < art; ++c)
+            if (!draw_cell(r, c, floor)) r.put(" ", Style{});
+    }
+};
+
+// A heart monitor: a real PQRST trace swept left to right in braille, the
+// spike drawn as a continuous stroke, an erase gap ahead of the pen and
+// older ink fading like phosphor. The word flushes with every beat.
+inline Element pulse(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 12, 32);
+    constexpr double kBeat = 950.0, kPxMs = 16.0;   // ms per beat, ms per dot of sweep
+    const double now = static_cast<double>(f.now_ms);
+    auto ecg = [](double p) {   // one beat, p in [0, 1): up is positive
+        auto g = [p](double c, double a, double w) { return a * std::exp(-((p - c) / w) * ((p - c) / w)); };
+        return g(0.10, 0.18, 0.030) + g(0.20, -0.20, 0.010) + g(0.225, 1.0, 0.012)
+             + g(0.25, -0.40, 0.012) + g(0.42, 0.32, 0.045);
+    };
+    const Color trace = Color::slot(ThemeSlot::Success);
+    if (art > 0) {
+        const int px = 2 * art;
+        const double head = frac(now / (px * kPxMs)) * px;
+        Dots d{art, trace};
+        auto y_at = [&](double age) {
+            return std::clamp(static_cast<int>(std::lround(2.0 - ecg(frac((now - age * kPxMs) / kBeat)) * 2.0)), 0, 3);
+        };
+        for (int x = 0; x < px; ++x) {
+            const double age = std::fmod(head - x + px, static_cast<double>(px));   // dots since the pen passed
+            if (age > px - 4.0) continue;                                             // the erase gap
+            const int y = y_at(age), yp = y_at(age + 1.0);
+            const double l = age < 1.0 ? 1.0 : 0.85 * std::pow(1.0 - age / px, 1.5);
+            for (int yy = std::min(y, yp); yy <= std::max(y, yp); ++yy)   // a stroke, not dots
+                d.set(x, yy, l, age < 1.0 ? kText : trace);
+        }
+        d.draw(r, 0.15);
+    }
+    const double kick = std::exp(-std::pow((frac(now / kBeat) - 0.225) / 0.05, 2.0));
+    tail(r, f, Style{}.with_fg(mix(kText, Color::slot(ThemeSlot::Error), kick)).with_bold(kick > 0.5));
+    return std::move(r).build();
+}
+
+// A comet on a wavering course, its tail a spectrum of dust burning out
+// behind it and shedding sparks.
+inline Element comet(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 12, 32);
+    if (art > 0) {
+        const int px = 2 * art;
+        constexpr int kTail = 30;
+        const double now = static_cast<double>(f.now_ms);
+        const int span = px + kTail + 4;
+        const auto lap = static_cast<std::uint64_t>(now / (span * 14.0));
+        const int head = static_cast<int>(std::fmod(now / 14.0, span)) - 2;
+        const double ph = unit(lap * 13) * 6.283;
+        auto y_of = [ph](int x) { return std::clamp(static_cast<int>(std::lround(1.5 + 1.45 * std::sin(x * 0.16 + ph))), 0, 3); };
+        Dots d{art, f.accent};
+        const auto tick = static_cast<std::uint64_t>(now / 70.0);
+        for (int k = 0; k < kTail; ++k) {
+            const int x = head - k;
+            if (x < 0) break;
+            const double l = 1.0 - static_cast<double>(k) / kTail;
+            const Color hue = k < 3 ? kText : hue_at(k * 0.12 + now / 2500.0);
+            d.set(x, y_of(x), l, hue);
+            const auto h = hash(tick * 977 + static_cast<std::uint64_t>(x));
+            if (k > 3 && unit(h) < 0.22)   // sparks shed off the tail
+                d.set(x - static_cast<int>(h % 3), std::clamp(y_of(x) + ((h >> 4) & 1 ? 1 : -1) * (1 + static_cast<int>((h >> 5) % 2)), 0, 3),
+                      l * 0.7, hue_at(unit(h + 1) * 4.0));
+        }
+        for (int dx = 0; dx < 2; ++dx)   // a fat, blazing head
+            for (int dy = -1; dy <= 0; ++dy) d.set(head + dx, y_of(head) + dy, 1.0, kText);
+        d.draw(r, 0.2);
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// Pong in braille: two paddles tracking a ball that ricochets off the top
+// and bottom, a motion trail behind it, the paddle flaring on each hit.
+inline Element pong(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 10, 22);
+    if (art > 0) {
+        const int px = 2 * art;
+        const double now = static_cast<double>(f.now_ms);
+        auto tri = [](double v) { v = frac(v); return v < 0.5 ? v * 2.0 : 2.0 - v * 2.0; };
+        const double xs = 1400.0, ys = 530.0;   // ms per crossing, per bounce
+        auto ball = [&](double t, double& x, double& y) {
+            x = 1.0 + tri(t / (2.0 * xs)) * (px - 3);
+            y = tri(t / (2.0 * ys)) * 3.0;
+        };
+        Dots d{art, f.accent};
+        for (int k = 5; k >= 0; --k) {   // the trail, then the ball
+            double x = 0, y = 0;
+            ball(now - k * 28.0, x, y);
+            d.set(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)),
+                  k == 0 ? 1.0 : 0.6 - k * 0.09, k == 0 ? kText : f.accent);
+        }
+        double bx = 0, by = 0;
+        ball(now, bx, by);
+        const double hit_l = std::max(0.0, 1.0 - (bx - 1.0) / 3.0), hit_r = std::max(0.0, 1.0 - (px - 2.0 - bx) / 3.0);
+        const Color paddle = Color::slot(ThemeSlot::Primary);
+        auto paddle_at = [&](int x, double lag, double hit) {   // tracks the ball, a little late
+            double lx = 0, ly = 0;
+            ball(now - lag, lx, ly);
+            const int top = std::clamp(static_cast<int>(std::lround(ly - 0.5)), 0, 2);
+            for (int y = top; y <= top + 1; ++y) d.set(x, y, 0.7 + 0.3 * hit, hit > 0.3 ? kText : paddle);
+        };
+        paddle_at(0, 140.0, hit_l);
+        paddle_at(px - 1, 140.0, hit_r);
+        for (int c = 0; c < art; ++c) {
+            if (d.draw_cell(r, c, 0.25)) continue;
+            r.put(c == art / 2 ? "\xe2\x94\x8a" : " ", Style{}.with_fg(mix(kBg, kMuted, 0.4)));   // ┊ the net
+        }
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// A black hole seen nearly edge-on: matter spirals in on a tilted disk,
+// heating from red to white as it falls, the side rushing toward us
+// brighter, and vanishes behind the photon ring.
+inline Element blackhole(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    int art = art_cols(f, 11, 31);
+    if (art % 2 == 0) --art;
+    if (art > 0) {
+        const int mid = art / 2;
+        const double cx = 2.0 * mid + 0.5;   // the hole, in dots
+        const double R = 2.0 * mid + 1.0;    // the disk's outer edge
+        const double t = static_cast<double>(f.now_ms) / 1000.0;
+        const Color hot = Color::slot(ThemeSlot::Warning), cool = Color::slot(ThemeSlot::Error);
+        Dots d{art, hot};
+        for (int i = 0; i < art * 2; ++i) {
+            const auto h = static_cast<std::uint64_t>(i) * 2246822519ull + 3;
+            const double period = 2.4 + unit(h) * 2.6;
+            for (int k = 0; k < 3; ++k) {   // the particle, then its streak
+                const double q = 1.0 - frac((t - k * 0.035) / period + unit(h + 1));   // fall left
+                const double rad = R * std::pow(q, 0.65);
+                // Faster the deeper it falls (Kepler), so it spirals.
+                const double th = unit(h + 2) * 6.283 + 5.0 * (std::pow(std::max(q, 0.02), -0.75) - 1.0) + t * 0.6;
+                const double x = cx + rad * std::cos(th);
+                const double front = std::sin(th);
+                if (front < 0 && std::abs(x - cx) < 2.5) continue;   // behind the hole
+                const double y = 1.5 - front * 1.6 * std::sqrt(rad / R);
+                const double heat = 1.0 - rad / R;
+                const double beam = 0.75 + 0.25 * std::cos(th);       // Doppler beaming
+                const Color hue = heat > 0.7 ? mix(hot, kText, (heat - 0.7) / 0.3)
+                                             : mix(cool, hot, heat / 0.7);
+                d.set(static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y)),
+                      (0.35 + 0.65 * heat) * beam * (1.0 - k * 0.3), hue);
+            }
+        }
+        d.erase(mid);
+        const double ring = 0.5 + 0.5 * std::sin(t * 5.0);
+        for (int c = 0; c < art; ++c) {
+            if (c == mid) {
+                r.put("\xe2\x97\x8b", Style{}.with_fg(mix(hot, kText, 0.35 * ring)).with_bold());   // ○
+                continue;
+            }
+            if (!d.draw_cell(r, c)) r.put(" ", Style{});
+        }
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// The Doom fire: a cellular fire, each pixel the one below it minus a
+// random cooling, drifting with the wind. Pure of the clock: the fire is
+// six pixels tall, so ten steps from cold give exactly the steady state.
+inline Element inferno(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 10, 30);
+    const Color red = Color::slot(ThemeSlot::Error), amber = Color::slot(ThemeSlot::Warning);
+    auto ink = [&](double v) {
+        v = std::clamp(v * 1.5, 0.0, 1.0);
+        if (v < 0.35) return mix(kBg, red, v / 0.35);
+        if (v < 0.7)  return mix(red, amber, (v - 0.35) / 0.35);
+        return mix(amber, kText, (v - 0.7) / 0.3 * 0.8);
+    };
+    if (art > 0) {
+        constexpr int H = 6;
+        const int W = art;
+        std::vector<double> cur(at(W * H), 0.0), nxt(at(W * H), 0.0);
+        auto idx = [W](int x, int y) { return at(y * W + x); };
+        const std::int64_t tick = f.now_ms / 55;
+        for (std::int64_t s = tick - 10; s <= tick; ++s) {
+            const auto su = static_cast<std::uint64_t>(s);
+            std::fill(nxt.begin(), nxt.end(), 0.0);
+            for (int x = 0; x < W; ++x)   // the fuel, gusting along its length
+                nxt[idx(x, 0)] = (0.7 + 0.3 * unit(hash(su / 6) * 31 + static_cast<std::uint64_t>(x)))
+                                 * edge_fade(x, W, 3.0);
+            for (int y = 1; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const auto h = hash(su * 7919 + static_cast<std::uint64_t>(y * W + x));
+                    const int from = std::clamp(x + static_cast<int>(h % 3) - 1, 0, W - 1);
+                    nxt[idx(x, y)] = std::max(0.0, cur[idx(from, y - 1)] - unit(h >> 8) * 0.5);
+                }
+            std::swap(cur, nxt);
+        }
+        for (int x = 0; x < W; ++x) {
+            const double top = cur[idx(x, 3)], bot = cur[idx(x, 2)];
+            const bool t_on = top > 0.05, b_on = bot > 0.05;
+            if (t_on && b_on)  r.put("\xe2\x96\x80", Style{}.with_fg(ink(top)).with_bg(ink(bot)));   // ▀
+            else if (t_on)     r.put("\xe2\x96\x80", Style{}.with_fg(ink(top)));
+            else if (b_on)     r.put("\xe2\x96\x84", Style{}.with_fg(ink(bot)));                    // ▄
+            else               r.put(" ", Style{});
+        }
+    }
+    tail(r, f, Style{}.with_fg(mix(amber, kText, 0.35)).with_bold());
+    return std::move(r).build();
+}
+
+// Conway's Game of Life on a torus twelve dots tall, seen through a
+// four-dot window; newborn cells flare. A fresh soup every ten seconds.
+inline Element life(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 10, 30);
+    if (art > 0) {
+        const int W = 2 * art;
+        constexpr int H = 12;
+        const auto gen = static_cast<std::uint64_t>(f.now_ms / 120);
+        const std::uint64_t epoch = gen / 80;
+        const int steps = static_cast<int>(gen % 80);
+        std::vector<std::uint8_t> a(at(W * H)), b(at(W * H));
+        auto idx = [W](int x, int y) { return at(((y + H) % H) * W + (x + W) % W); };
+        for (int i = 0; i < W * H; ++i)
+            a[at(i)] = unit(epoch * 7717 + static_cast<std::uint64_t>(i)) < 0.33 ? 1 : 0;
+        std::vector<std::uint8_t> prev = a;
+        for (int s = 0; s < steps; ++s) {
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    int n = 0;
+                    for (int dy = -1; dy <= 1; ++dy)
+                        for (int dx = -1; dx <= 1; ++dx)
+                            if (dx || dy) n += a[idx(x + dx, y + dy)];
+                    b[idx(x, y)] = (n == 3 || (n == 2 && a[idx(x, y)])) ? 1 : 0;
+                }
+            prev = a;
+            std::swap(a, b);
+        }
+        const double t = static_cast<double>(f.now_ms) / 1000.0;
+        Dots d{art, f.accent};
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < W; ++x) {
+                if (!a[idx(x, y + 4)]) continue;
+                const bool born = !prev[idx(x, y + 4)];
+                d.set(x, y, born ? 1.0 : 0.55, hue_at(x * 0.05 + t * 0.2));
+            }
+        d.draw(r);
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// Snake playing itself: slithering along a sine through the braille rows,
+// a gradient body, apples on its path flashing as they're eaten and the
+// snake growing with each, a fresh course every lap.
+inline Element snake(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 12, 32);
+    if (art > 0) {
+        const int px = 2 * art;
+        const auto step = static_cast<std::uint64_t>(f.now_ms / 45);
+        const std::uint64_t lap = step / static_cast<std::uint64_t>(px + 8);
+        const int head = static_cast<int>(step % static_cast<std::uint64_t>(px + 8));
+        const double ph = unit(lap * 31) * 6.283, fq = 0.30 + unit(lap * 31 + 1) * 0.25;
+        auto y_of = [&](int x) { return std::clamp(static_cast<int>(std::lround(1.5 + 1.6 * std::sin(x * fq + ph))), 0, 3); };
+        const Color green = Color::slot(ThemeSlot::Success), red = Color::slot(ThemeSlot::Error);
+        const Color gold = Color::slot(ThemeSlot::Warning);
+        constexpr int kApples = 4;
+        int eaten = 0;
+        Dots d{art, green};
+        for (int k = 0; k < kApples; ++k) {
+            const int ax = 6 + k * (px - 8) / kApples
+                         + static_cast<int>(unit(lap * 7 + static_cast<std::uint64_t>(k)) * ((px - 8) / kApples - 2));
+            if (ax <= head) {
+                ++eaten;
+                const int since = head - ax;
+                if (since < 5)   // the bite: a burst of sparks
+                    for (int s = -1; s <= 1; s += 2)
+                        for (int yy = 0; yy < 4; yy += 3) d.set(ax + s * since, yy, 1.0 - since * 0.18, gold);
+            } else {
+                d.set(ax, y_of(ax), 0.75 + 0.25 * std::sin(static_cast<double>(f.now_ms) / 120.0 + k), red);
+            }
+        }
+        const int len = 5 + eaten * 5;
+        for (int k = len - 1; k >= 0; --k) {   // tail first, so the head wins its cell
+            const int x = head - k;
+            if (x < 0 || x >= px) continue;
+            const double u = static_cast<double>(k) / len;
+            const Color hue = k == 0 ? kText : mix(green, f.accent, u);
+            const double l = k == 0 ? 1.0 : 0.9 - 0.55 * u;
+            const int y = y_of(x), yp = y_of(x - 1);
+            for (int yy = std::min(y, yp); yy <= std::max(y, yp); ++yy) d.set(x, yy, l, hue);   // a solid body
+        }
+        d.draw(r, 0.25);
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// A storm: clouds rolling along the top, bolts forking down out of them
+// with the double flash of real lightning, the word lit by each strike.
+inline Element lightning(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 10, 30);
+    bool flash = false;
+    if (art > 0) {
+        const int px = 2 * art;
+        const double now = static_cast<double>(f.now_ms);
+        const Color bolt = Color::slot(ThemeSlot::Info);
+        Dots d{art, kMuted};
+        for (int x = 0; x < px; ++x) {
+            const double v = std::sin(x * 0.35 + now / 900.0) + std::sin(x * 0.13 - now / 1700.0);
+            if (v > 0.2) d.set(x, 0, 0.18 + 0.12 * v, kMuted);
+            if (v > 1.2) d.set(x, 1, 0.12, kMuted);   // the heavier banks hang lower
+        }
+        for (int b = 0; b < 3; ++b) {
+            const auto h = static_cast<std::uint64_t>(b) * 7331 + 5;
+            const double period = 900.0 + unit(h) * 1100.0;
+            const double clock = (now + unit(h + 1) * 4000.0) / period;
+            const auto strike = static_cast<std::uint64_t>(clock);
+            const double age = frac(clock) * period;   // ms since the strike
+            double l = 0.0;
+            if (age < 70.0)       l = 1.0;
+            else if (age < 120.0) l = 0.15;            // the gap between the flashes
+            else if (age < 200.0) l = 0.95;
+            else if (age < 650.0) l = 0.95 * std::pow(1.0 - (age - 200.0) / 450.0, 2.0);
+            if (l < 0.05) continue;
+            if (l > 0.9) flash = true;
+            const auto s = hash(h + strike * 131);
+            int x = 2 + static_cast<int>(s % static_cast<std::uint64_t>(std::max(1, px - 4)));
+            for (int y = 0; y < 4; ++y) {
+                const auto k = hash(s + static_cast<std::uint64_t>(y) + 1);
+                const int dx = static_cast<int>(k % 5) - 2;
+                for (int j = 0; j != dx; j += dx > 0 ? 1 : -1) d.set(x + j, y, l, bolt);
+                x += dx;
+                d.set(x, y, l, bolt);
+                if (y == 1 && (k >> 8) % 2) {   // a fork
+                    int bx = x;
+                    for (int by = 2; by < 4; ++by) {
+                        bx += ((k >> (by * 3)) & 1) ? 2 : -2;
+                        d.set(bx, by, l * 0.6, bolt);
+                    }
+                }
+            }
+        }
+        d.draw(r, 0.2);
+    }
+    tail(r, f, flash ? Style{}.with_fg(kText).with_bold() : Style{}.with_fg(mix(kMuted, kText, 0.5)));
+    return std::move(r).build();
+}
+
+// A cat on a rainbow, flying through space: the trail flaps in six bands,
+// two to a cell, stars streak past ahead.
+inline Element nyan(const ThinkingFrame& f) {
+    static constexpr std::string_view kStar[] = {"\xe2\x9c\xa6", "\xc2\xb7", "+", "\xc2\xb7"};   // ✦ · + ·
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 16, 34);
+    if (art > 0) {
+        const double t = static_cast<double>(f.now_ms) / 1000.0;
+        const int bob = static_cast<int>((f.now_ms / 220) % 2);
+        const int trail = art - 5 - 4 + bob;   // the cat is five wide, then sky
+        for (int c = 0; c < trail; ++c) {
+            const int step = ((c / 3) % 2 + static_cast<int>(f.now_ms / 220)) % 2;   // the flap
+            const int band = ((static_cast<int>(std::floor(c * 0.35 - t * 6.0)) + step) % 6 + 6) % 6;
+            const double env = edge_fade(c, 2 * trail, 5.0);
+            const Color top = mix(kBg, spectrum_at(band / 5.0), env);
+            const Color bot = mix(kBg, spectrum_at(((band + 1) % 6) / 5.0), env);
+            r.put("\xe2\x96\x80", Style{}.with_fg(top).with_bg(bot));   // ▀
+        }
+        const bool blink = f.now_ms % 2600 < 160;
+        r.put(blink ? "=^-^=" : "=^.^=", Style{}.with_fg(kText).with_bold(), 5);
+        for (int c = 0; c < 4 - bob; ++c) {
+            const auto slot = static_cast<std::uint64_t>(std::floor(c + t * 14.0));
+            const auto h = hash(slot * 31 + 7);
+            if (unit(h) < 0.45) r.put(kStar[h % 4], Style{}.with_fg(mix(kBg, kText, 0.4 + 0.6 * unit(h + 1))));
+            else r.put(" ", Style{});
+        }
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// The Lorenz attractor: a point integrated live through the butterfly,
+// trailing its last loops in braille. Chaos, in the deterministic sense.
+inline Element chaos(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 12, 32);
+    if (art > 0) {
+        const int px = 2 * art;
+        constexpr double dt = 0.006;
+        constexpr int kTrail = 240;
+        const int n = static_cast<int>((f.now_ms % 24000) / 4);   // steps into this run
+        const auto epoch = static_cast<std::uint64_t>(f.now_ms / 24000);
+        double x = -8.0 + unit(epoch) * 2.0, y = 8.0, z = 27.0;   // on the attractor
+        Dots d{art, f.accent};
+        for (int i = 0; i < n; ++i) {
+            const double dx = 10.0 * (y - x), dy = x * (28.0 - z) - y, dz = x * y - 8.0 / 3.0 * z;
+            x += dx * dt; y += dy * dt; z += dz * dt;
+            const int age = n - 1 - i;
+            if (age >= kTrail) continue;
+            const int X = static_cast<int>(std::lround((x + 21.0) / 42.0 * (px - 1)));
+            const int Y = std::clamp(static_cast<int>((1.0 - (z - 4.0) / 46.0) * 4.0), 0, 3);
+            d.set(X, Y, 1.0 - static_cast<double>(age) / kTrail, hue_at((x + 20.0) / 40.0 * 2.0 + z * 0.02));
+        }
+        d.draw(r, 0.25);
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// Falling down a neon tunnel: rings rush out of the dark centre toward the
+// edges, two pixels to a cell, the hue sliding with depth.
+inline Element tunnel(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    int art = art_cols(f, 11, 31);
+    if (art % 2 == 0) --art;
+    if (art > 0) {
+        const int mid = art / 2;
+        const double t = static_cast<double>(f.now_ms) / 1000.0;
+        auto ink = [&](int c, double dy) {
+            const double dx = c - mid;
+            const double dist = std::hypot(dx, dy * 2.0) + 0.3;
+            const double z = 6.0 / dist;   // depth
+            const double ang = std::atan2(dy, dx);
+            const bool ring = frac(z + t * 2.2) < 0.5;
+            const bool tile = (static_cast<int>(std::floor(ang / 3.14159 * 4.0 + t * 0.7)) & 1) != 0;
+            const double v = ring != tile ? 1.0 : 0.3;
+            const double shade = std::min(1.0, dist / (mid + 0.5));   // the far end is dark
+            return mix(kBg, hue_at(z * 0.35 + t * 0.5), v * shade * edge_fade(c, art, 2.0));
+        };
+        for (int c = 0; c < art; ++c)
+            r.put("\xe2\x96\x80", Style{}.with_fg(ink(c, -0.25)).with_bg(ink(c, 0.25)));   // ▀
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// Tetris on its side: pieces slide in from the right and stack against the
+// left wall, a small AI picking each drop, full columns flashing away.
+inline Element tetris(const ThinkingFrame& f) {
+    struct Shape { std::int8_t x[4], y[4]; };
+    static constexpr Shape kTetro[] = {
+        {{0, 1, 2, 3}, {0, 0, 0, 0}}, {{0, 0, 0, 0}, {0, 1, 2, 3}},                              // I
+        {{0, 1, 0, 1}, {0, 0, 1, 1}},                                                            // O
+        {{0, 1, 2, 1}, {0, 0, 0, 1}}, {{1, 0, 1, 2}, {0, 1, 1, 1}},
+        {{0, 0, 0, 1}, {0, 1, 2, 1}}, {{1, 1, 1, 0}, {0, 1, 2, 1}},                              // T
+        {{0, 0, 0, 1}, {0, 1, 2, 2}}, {{0, 1, 2, 0}, {0, 0, 0, 1}},
+        {{0, 1, 1, 1}, {0, 0, 1, 2}}, {{2, 0, 1, 2}, {0, 1, 1, 1}},                              // L
+        {{1, 2, 0, 1}, {0, 0, 1, 1}}, {{0, 0, 1, 1}, {0, 1, 1, 2}},                              // S
+        {{0, 1, 1, 2}, {0, 0, 1, 1}}, {{1, 0, 1, 0}, {0, 1, 1, 2}},                              // Z
+        {{1, 1, 1, 0}, {0, 1, 2, 2}}, {{0, 0, 1, 2}, {0, 1, 1, 1}},
+        {{0, 1, 0, 0}, {0, 0, 1, 2}}, {{0, 1, 2, 2}, {0, 0, 0, 1}},                              // J
+    };
+    static constexpr int kFirst[7] = {0, 2, 3, 7, 11, 13, 15};
+    static constexpr int kRots[7]  = {2, 1, 4, 4, 2, 2, 4};
+    Row r{f.width};
+    r.gap(2);
+    const int art = art_cols(f, 12, 32);
+    if (art > 0) {
+        const int W = 2 * art;
+        std::vector<std::uint8_t> g(at(W * 4), 0);   // 0 empty, else piece type + 1
+        auto fits = [&](const Shape& s, int x, int y) {
+            for (int i = 0; i < 4; ++i) {
+                const int X = x + s.x[i], Y = y + s.y[i];
+                if (X < 0 || Y < 0 || Y > 3) return false;
+                if (X < W && g[at(Y * W + X)]) return false;
+            }
+            return true;
+        };
+        auto land = [&](const Shape& s, int y) {   // where it stops, sliding left from off-screen
+            int x = W;
+            while (fits(s, x - 1, y)) --x;
+            return x;
+        };
+        const auto step = static_cast<std::uint64_t>(f.now_ms / 16);
+        const std::uint64_t epoch = step / 2400;
+        const int now = static_cast<int>(step % 2400);
+        int clock = 0, flash_x = -1, flash_at = -100;
+        const Shape* fly = nullptr;
+        int fly_x = 0, fly_y = 0, fly_type = 0;
+        for (std::uint64_t k = 0;; ++k) {
+            const int type = static_cast<int>(hash(epoch * 1000003 + k) % 7);
+            // The AI: the rotation and row that land deepest, then fill most.
+            const Shape* best = nullptr;
+            int best_y = 0, best_x = 0, best_score = 1 << 30;
+            for (int ro = 0; ro < kRots[type]; ++ro) {
+                const Shape& s = kTetro[kFirst[type] + ro];
+                for (int y = 0; y < 4; ++y) {
+                    if (!fits(s, W + 4, y)) continue;   // doesn't fit the well's height
+                    const int x = land(s, y);
+                    const int score = x * 8 + static_cast<int>(hash(k * 31 + static_cast<std::uint64_t>(ro * 4 + y)) % 6);
+                    if (score < best_score) { best_score = score; best = &s; best_x = x; best_y = y; }
+                }
+            }
+            int wide = 0;
+            for (int i = 0; i < 4; ++i) wide = std::max(wide, best->x[i] + 1);
+            const int dur = W - best_x + 2;
+            if (clock + dur > now) {   // this one is still sliding in
+                fly = best; fly_type = type; fly_y = best_y;
+                fly_x = std::max(best_x, W - (now - clock));
+                break;
+            }
+            clock += dur;
+            if (best_x + wide > W) { std::fill(g.begin(), g.end(), 0); continue; }   // topped out
+            for (int i = 0; i < 4; ++i)
+                g[at((best_y + best->y[i]) * W + best_x + best->x[i])] = static_cast<std::uint8_t>(type + 1);
+            for (int x = 0; x < W; ++x) {   // clear full columns, the stack shifts left
+                bool full = true;
+                for (int y = 0; y < 4; ++y) full = full && g[at(y * W + x)] != 0;
+                if (!full) continue;
+                for (int y = 0; y < 4; ++y) {
+                    for (int xx = x; xx + 1 < W; ++xx) g[at(y * W + xx)] = g[at(y * W + xx + 1)];
+                    g[at(y * W + W - 1)] = 0;
+                }
+                flash_x = x; flash_at = clock;
+                --x;
+            }
+        }
+        Dots d{art, f.accent};
+        for (int y = 0; y < 4; ++y)
+            for (int x = 0; x < W; ++x)
+                if (const auto v = g[at(y * W + x)]) d.set(x, y, 0.6, spectrum_at((v - 1) / 6.0));
+        if (fly)
+            for (int i = 0; i < 4; ++i)
+                d.set(fly_x + fly->x[i], fly_y + fly->y[i], 1.0, spectrum_at(fly_type / 6.0));
+        if (now - flash_at < 8)   // the cleared line, flashing
+            for (int y = 0; y < 4; ++y) d.set(flash_x, y, 1.0, kText);
+        d.draw(r);
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
+// A star collapses, flickering faster as it falls in, flashes white across
+// the row, and blows out as a shock ring scattering coloured debris over a
+// fading nebula, a pulsar spinning where it was. Then another.
+inline Element supernova(const ThinkingFrame& f) {
+    Row r{f.width};
+    r.gap(2);
+    int art = art_cols(f, 11, 31);
+    if (art % 2 == 0) --art;
+    if (art > 0) {
+        const int mid = art / 2;
+        const double clock = static_cast<double>(f.now_ms) / 3400.0;
+        const auto n = static_cast<std::uint64_t>(clock);
+        const double p = frac(clock);
+        const Color hue = hue_at(unit(n * 17) * 4.0);
+        const Color hot = Color::slot(ThemeSlot::Warning);
+        Dots d{art, hue};
+        std::vector<std::string_view> g(at(art));   // empty: draw the dots
+        std::vector<Style> st(at(art));
+        std::vector<double> neb(at(art), 0.0);
+        auto put = [&](int c, std::string_view gl, Style s) {
+            if (c >= 0 && c < art) { g[at(c)] = gl; st[at(c)] = s; }
+        };
+        if (p < 0.42) {                     // collapse
+            const double q = p / 0.42;
+            for (int i = 0; i < art; ++i) {
+                const auto h = n * 131 + static_cast<std::uint64_t>(i);
+                const double dist = (1.0 + unit(h)) * mid * (1.0 - q * q);
+                const int side = (i & 1) ? 1 : -1;
+                d.set(2 * mid + (side > 0 ? 1 : 0) + side * static_cast<int>(std::lround(dist * 2.0)),
+                      static_cast<int>(hash(h + 1) % 4), 0.3 + 0.7 * q, hue);
+            }
+            const bool on = std::sin(q * q * 60.0) > -0.2;
+            put(mid, q > 0.85 ? "\xe2\x9c\xb8" : "\xe2\x9c\xa6",   // ✸ ✦
+                Style{}.with_fg(on ? mix(hot, kText, q) : mix(kBg, hot, 0.5)).with_bold());
+        } else if (p < 0.5) {               // the flash
+            const double q = (p - 0.42) / 0.08;
+            const double rad = q * (mid + 1);
+            for (int c = 0; c < art; ++c) {
+                const double dd = std::abs(c - mid);
+                if (dd > rad) continue;
+                const double k = 1.0 - dd / (mid + 1.0) * 0.6;
+                put(c, dd < rad - 2 ? "\xe2\x96\x88" : dd < rad - 1 ? "\xe2\x96\x93" : "\xe2\x96\x92",   // █ ▓ ▒
+                    Style{}.with_fg(mix(mix(hue, kText, 0.6), kText, k * (1.0 - q * 0.5))));
+            }
+        } else {                            // the blast
+            const double q = (p - 0.5) / 0.5;
+            const double e = 1.0 - (1.0 - q) * (1.0 - q) * (1.0 - q);
+            const double rad = e * (mid + 0.5);
+            for (int i = 0; i < art * 2; ++i) {
+                const auto h = n * 977 + static_cast<std::uint64_t>(i);
+                const double u = 0.3 + 0.7 * unit(h);
+                const int side = (i & 1) ? 1 : -1;
+                d.set(2 * mid + (side > 0 ? 1 : 0) + side * static_cast<int>(std::lround(rad * 2.0 * u)),
+                      static_cast<int>(std::lround(1.5 + (unit(h + 1) - 0.5) * 3.0 * e)),
+                      (1.0 - q) * (0.4 + 0.6 * u), spectrum_at(unit(h + 2)));
+            }
+            for (int c = 0; c < art; ++c) {
+                const double dd = std::abs(c - mid);
+                if (dd < rad) neb[at(c)] = (1.0 - q) * 0.6 * (1.0 - dd / (rad + 1.0));
+            }
+            const int ri = static_cast<int>(std::lround(rad));
+            const Style ring = Style{}.with_fg(mix(kBg, mix(hue, kText, 0.4), 1.0 - q * 0.8)).with_bold(q < 0.5);
+            if (ri > 0) { put(mid - ri, "(", ring); put(mid + ri, ")", ring); }
+            put(mid, (f.now_ms / 90) % 2 ? "\xe2\x9c\xa6" : "\xc2\xb7",   // the pulsar
+                Style{}.with_fg(mix(kBg, kText, 0.5 + 0.5 * (1.0 - q))).with_bold());
+        }
+        for (int c = 0; c < art; ++c) {
+            if (!g[at(c)].empty()) { r.put(g[at(c)], st[at(c)]); continue; }
+            if (d.draw_cell(r, c)) continue;
+            const double l = neb[at(c)];
+            if (l > 0.06) r.put("\xe2\x96\x91", Style{}.with_fg(mix(kBg, hue, l)));   // ░
+            else r.put(" ", Style{});
+        }
+    }
+    tail(r, f, word_style(f));
+    return std::move(r).build();
+}
+
 // Nothing moves: a muted word, for anyone who'd rather not watch.
 inline Element quiet(const ThinkingFrame& f) {
     Row r{f.width};
@@ -1317,9 +1921,9 @@ inline constexpr Thinking kThinkings[] = {
     {"ember",      "low flames flickering in warm colours",      45, thinking_detail::ember},
     {"scanner",    "a light sweeping back and forth",            45, thinking_detail::scanner, false, true},
     {"flow",       "an indeterminate progress bar",              40, thinking_detail::flow, false, true},
-    {"pulse",      "a heart monitor drawing its beat",           55, thinking_detail::pulse},
-    {"comet",      "a comet crossing with a tail of dust",       38, thinking_detail::comet},
-    {"pong",       "a ball bouncing between two walls",          40, thinking_detail::pong},
+    {"pulse",      "a heart monitor tracing a real heartbeat",    16, thinking_detail::pulse},
+    {"comet",      "a comet trailing a spectrum of sparks",       14, thinking_detail::comet},
+    {"pong",       "Pong in braille: paddles, ball and trail",    28, thinking_detail::pong},
     {"ripple",     "rings spreading from the middle",           120, thinking_detail::ripple},
     {"stars",      "a strip of night sky, twinkling",            80, thinking_detail::stars},
     {"matrix",     "digital rain in the theme's green",          50, thinking_detail::matrix},
@@ -1342,6 +1946,16 @@ inline constexpr Thinking kThinkings[] = {
     {"rocket",     "a rocket cruising through streaming stars",   45, thinking_detail::rocket},
     {"pacman",     "Pac-Man chomping dots, ghosts on his tail",  120, thinking_detail::pacman},
     {"gravity",    "balls bouncing under gravity, trailing",      45, thinking_detail::gravity},
+    {"blackhole",  "a black hole swallowing its glowing disk",    40, thinking_detail::blackhole},
+    {"inferno",    "the Doom fire, roaring in the theme's heat",  55, thinking_detail::inferno},
+    {"life",       "Conway's Game of Life, teeming in braille",  120, thinking_detail::life},
+    {"snake",      "Snake playing itself, growing with each apple", 45, thinking_detail::snake},
+    {"lightning",  "a storm: bolts forking out of the clouds",    40, thinking_detail::lightning},
+    {"nyan",       "a cat flying through space on a rainbow",     50, thinking_detail::nyan},
+    {"chaos",      "the Lorenz attractor tracing its butterfly",  40, thinking_detail::chaos},
+    {"tunnel",     "falling down a neon tunnel",                  40, thinking_detail::tunnel},
+    {"tetris",     "sideways Tetris, an AI clearing lines",       16, thinking_detail::tetris},
+    {"supernova",  "a star collapsing, then going supernova",     40, thinking_detail::supernova},
     {"quiet",      "nothing moves: a muted word",                 0, thinking_detail::quiet, false, true},
 };
 inline constexpr std::size_t kThinkingCount = sizeof(kThinkings) / sizeof(kThinkings[0]);

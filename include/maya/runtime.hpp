@@ -201,6 +201,10 @@ using ::jaal::platform::quote_arg;
 using ::jaal::platform::join_command_line;
 using ::jaal::platform::cmd_command_line;
 using ::jaal::platform::resolves_to_batch;
+// The ConPTY host: kernel32's inbox conhost, or an OpenConsole.exe the app
+// carries (it passes colour queries and resizes through; see windows/pty.hpp).
+using ::jaal::platform::set_pseudoconsole_host;
+using ::jaal::platform::pseudoconsole_host_kind;
 #endif
 using ::jaal::platform::native_process;   // posix_process or windows_process
 using ::jaal::platform::native_reactor;
@@ -257,6 +261,7 @@ using ::jaal::platform::find_program;
 using ::jaal::platform::set_env;
 using ::jaal::platform::editor_argv;
 using ::jaal::platform::utf8_args;
+using ::jaal::platform::utf8_console;
 }  // namespace platform
 
 // ── Test hosts: run a program without a terminal ────────────────────────

@@ -902,6 +902,73 @@ inline constexpr double kInkContrast = 4.5, kQuietContrast = 3.0;
     return complete_theme(in, kInkContrast, kQuietContrast);
 }
 
+// Does this slot name the CANVAS rather than ink? Under native these resolve
+// to the same Default as Text, so the role has to come from the slot itself.
+// InverseText is canvas-coloured ink: the text that sits on a filled hue.
+[[nodiscard]] constexpr bool is_ground_slot(ThemeSlot s) noexcept {
+    switch (s) {
+        case ThemeSlot::Background: case ThemeSlot::Surface: case ThemeSlot::Overlay:
+        case ThemeSlot::Shadow:     case ThemeSlot::Raised:  case ThemeSlot::Sunken:
+        case ThemeSlot::InverseText:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// `c` (a slot or a literal) as the live theme paints it, MEASURED: real RGB
+// when it or the terminal's answer has numbers, unchanged otherwise.
+//
+// Prefer this to measure(live().resolve(c)) wherever the colour may be a
+// slot. Resolving first throws the role away: under native, Text and
+// Background both become Default, and measure() then reads both as the ink
+// unless told otherwise, so a fade "toward the background" ran toward the
+// text colour. Measuring the slot keeps the role it names.
+[[nodiscard]] inline LitColor measured(Color c) noexcept {
+    const bool ground = !LitColor::try_literal(c) && is_ground_slot(c.theme_slot());
+    return measure(live().resolve(c), ground);
+}
+
+// Is `c` the canvas? A ground slot, or a literal Default (anim::lerp's rule:
+// a Default end of a blend is the terminal's background).
+[[nodiscard]] inline bool is_canvas(Color c) noexcept {
+    if (auto lit = LitColor::try_literal(c))
+        return lit->kind() == ColorKind::Default && !lit->is_faint();
+    return is_ground_slot(c.theme_slot());
+}
+
+// `a` -> `b` by `t`, slots and literals alike, for the live theme. The
+// Color-domain twin of anim::lerp, but role-aware (theme::measured), so it
+// is right under native where Text and Background are the same Default.
+//
+//   measured  a real OKLab blend of the terminal's own colours;
+//   no answer a fade toward or out of the CANVAS is the ink's faint (SGR 2;
+//             as a background, the canvas itself); anything else snaps to
+//             the nearer end.
+//
+// Never returns a canvas slot as the answer for a blend in between: painted
+// as ink, Background under native is SGR 39, the TEXT colour -- the bug that
+// lit every "fade into the background" in the user's foreground colour.
+[[nodiscard]] inline Color blend(Color a, Color b, double t) noexcept {
+    t = std::clamp(t, 0.0, 1.0);
+    const bool ca = is_canvas(a), cb = is_canvas(b);
+    // An ink end comes back as given, so full strength stays the palette entry.
+    if (t <= 0.0 && !ca) return a;
+    if (t >= 1.0 && !cb) return b;
+    const LitColor ma = measured(a), mb = measured(b);
+    if (ma.kind() == ColorKind::Rgb && mb.kind() == ColorKind::Rgb) {
+        const LitColor m = oklab::mix(ma, mb, t);   // a canvas end: its measured RGB
+        return Color::rgb(m.r(), m.g(), m.b());
+    }
+    if (ca != cb) {
+        const Color ink = ca ? b : a;
+        const double share = ca ? t : 1.0 - t;   // how much of the ink is left
+        if (share >= 0.9) return ink;
+        return Color{live().resolve(ink).faint()};   // no-op on an RGB ink: left full
+    }
+    return t < 0.5 ? a : b;
+}
+
 // A hue-tinted surface for the live theme: `base` (a slot or colour) moved
 // toward `hue` by up to `t` in OKLab, backing off so the theme's text still
 // reads 4.5:1 and its muted ink 3:1 on it. nullopt when the colours can't

@@ -40,6 +40,8 @@
 // faint of it. It CAN be computed once the terminal has reported its
 // colours (OSC 10/11/4): then the ends are measured and blended for real.
 #include <maya/maya.hpp>
+#include <maya/widget/gradient.hpp>
+#include <maya/widget/xibe/thinking.hpp>
 #undef NDEBUG
 #include "agtest.hpp"
 
@@ -278,4 +280,97 @@ TEST_CASE("blend safety: unmeasured, a fade toward the canvas is the terminal's 
     CHECK(got.bg_sgr() == "49", "a faint ground is the canvas, got '%s'", got.bg_sgr().c_str());
     CHECK(!LitColor::rgb(1, 2, 3).faint().is_faint(), "faint is for colours without channels");
     CHECK(LitColor::green().faint() != LitColor::green(), "faint and full are different colours");
+}
+
+// ── Native: the canvas is the canvas, not the ink ───────────────────────
+//
+// Under native, Text AND Background resolve to the same Default colour, so a
+// blend that measured the RESOLVED value could not tell them apart and took
+// both as the ink: a fade "toward the background" ran toward the text colour.
+// Every thinking style's trail, ember, edge and twinkle brightened where it
+// should have receded, and gradients into the canvas washed toward the ink.
+// RGB schemes hid it: their background is a real number. Slot-aware
+// measuring (theme::measured) keeps the role a slot names.
+TEST_CASE("blend safety: under native a fade toward Background reaches the canvas") {
+    theme::set_live(theme::native);
+    theme::clear_terminal_colors();
+    theme::set_terminal_colors(LitColor::rgb(220, 220, 220), LitColor::rgb(20, 20, 30));
+    const Color text = Color::slot(ThemeSlot::Text), canvas = Color::slot(ThemeSlot::Background);
+
+    CHECK(same_color(theme::measured(canvas), LitColor::rgb(20, 20, 30)), "Background measures as the canvas");
+    CHECK(same_color(theme::measured(text), LitColor::rgb(220, 220, 220)), "Text measures as the ink");
+
+    const LitColor end = theme::live().resolve(look::thinking_detail::mix(text, canvas, 1.0));
+    CHECK(same_color(end, LitColor::rgb(20, 20, 30)), "thinking mix: all the way is the canvas, got %s",
+          end.fg_sgr().c_str());
+    const LitColor half = theme::live().resolve(look::thinking_detail::mix(text, canvas, 0.5));
+    CHECK(half.kind() == ColorKind::Rgb && half.r() < 200 && half.r() > 40,
+          "thinking mix: half way is between them, got %s", half.fg_sgr().c_str());
+
+    const LitColor g = theme::live().resolve(detail::lerp_color(text, canvas, 1.0f));
+    CHECK(same_color(g, LitColor::rgb(20, 20, 30)), "lerp_color: all the way is the canvas, got %s",
+          g.fg_sgr().c_str());
+    theme::clear_terminal_colors();
+}
+
+// No answer (the terminal never replied to OSC 10/11/4). A fade out of the
+// canvas used to snap to the canvas SLOT, and Background painted as ink is
+// SGR 39: the user's text colour. Every "dark" end of a thinking animation
+// (plasma's edges, a comet's tail, unlit stars) lit up in the foreground.
+TEST_CASE("blend safety: unmeasured native never paints the canvas as ink") {
+    theme::set_live(theme::native);
+    theme::clear_terminal_colors();
+    const Color canvas = Color::slot(ThemeSlot::Background);
+    const Color info = Color::slot(ThemeSlot::Info);   // native: cyan
+    for (const double t : {0.0, 0.1, 0.3, 0.6, 0.85}) {
+        const LitColor got = theme::live().resolve(look::thinking_detail::mix(canvas, info, t));
+        CHECK(got.kind() != ColorKind::Default || got.is_faint(),
+              "mix(canvas, info, %.2f) is not the default ink, got %s", t, got.fg_sgr().c_str());
+        CHECK(got.fg_sgr() == "2;36", "it is cyan, faint: got '%s' at %.2f", got.fg_sgr().c_str(), t);
+        CHECK(got.bg_sgr() == "49", "and as a ground, the canvas: got '%s'", got.bg_sgr().c_str());
+    }
+    const LitColor full = theme::live().resolve(look::thinking_detail::mix(canvas, info, 1.0));
+    CHECK(full.fg_sgr() == "36", "all the way is the ink itself, got '%s'", full.fg_sgr().c_str());
+    const LitColor g = theme::live().resolve(detail::lerp_color(canvas, info, 0.2f));
+    CHECK(g.fg_sgr() == "2;36", "lerp_color too, got '%s'", g.fg_sgr().c_str());
+}
+
+// Every thinking style, measured and not, at every width and many clock
+// values: one row that fits its width, and no glyph inked in the canvas
+// (Background as a FOREGROUND is SGR 39 under native: the text colour).
+// The Mandelbrot interior did exactly that.
+TEST_CASE("blend safety: every thinking style fits and never inks the canvas") {
+    theme::set_live(theme::native);
+    for (const bool measured : {false, true}) {
+        theme::clear_terminal_colors();
+        if (measured) {
+            theme::set_terminal_colors(LitColor::rgb(220, 220, 220), LitColor::rgb(20, 20, 30));
+            for (std::uint8_t i = 0; i < 16; ++i)
+                theme::set_terminal_palette(i, LitColor::rgb(static_cast<std::uint8_t>(40 + i * 12),
+                                                             static_cast<std::uint8_t>(200 - i * 9), 150));
+        }
+        for (const auto& s : look::kThinkings) {
+            if (!s.draw) continue;
+            for (const int w : {1, 6, 14, 30, 48, 80, 140})
+                for (const std::int64_t now : {std::int64_t{0}, std::int64_t{37}, std::int64_t{1234},
+                                               std::int64_t{98765}, std::int64_t{3'600'017},
+                                               std::int64_t{1'700'000'000'123}}) {
+                    look::ThinkingFrame fr;
+                    fr.now_ms = now; fr.width = w; fr.word = "pondering";
+                    fr.word_ms = now % 3200; fr.word_span = 3200; fr.detail = "3.4s";
+                    const Element e = s.draw(fr);
+                    const auto* te = std::get_if<TextElement>(&e.inner);
+                    CHECK(te != nullptr, "%s draws one text row", std::string{s.name}.c_str());
+                    if (!te) continue;
+                    const std::string where = std::string{s.name} + " at w=" + std::to_string(w)
+                        + " t=" + std::to_string(now) + (measured ? " (measured)" : " (unmeasured)");
+                    CHECK(string_width(te->content) <= w, "%s overflows: %d cols", where.c_str(),
+                          string_width(te->content));
+                    for (const auto& run : te->runs)
+                        CHECK(!run.style.fg || !theme::is_canvas(*run.style.fg),
+                              "%s inks a glyph in the canvas", where.c_str());
+                }
+        }
+    }
+    theme::clear_terminal_colors();
 }

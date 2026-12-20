@@ -7,7 +7,50 @@
 #include "maya/render/canvas.hpp"   // terminal_color_level
 #include "maya/style/theme.hpp"     // set_terminal_colors
 
+#if MAYA_OS_WINDOWS
+#  ifndef WIN32_LEAN_AND_MEAN
+#    define WIN32_LEAN_AND_MEAN
+#  endif
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  include <windows.h>
+#endif
+
 namespace maya::detail {
+
+#if MAYA_OS_WINDOWS
+namespace {
+// A classic console window (conhost on its own, no terminal in front) is
+// the terminal itself, and it answers no colour query (OSC 10/11/4). Its
+// colour table, though, is the truth: what it paints with, the user's
+// Properties > Colors. Under a pseudoconsole (Windows Terminal, hand,
+// zero, VS Code...) the console window is a hidden stand-in and its table
+// is not what the terminal shows, so it is read only when visible.
+// Fills what the terminal didn't say; leaves the rest.
+void console_colors(std::optional<LitColor>& fg, std::optional<LitColor>& bg,
+                    std::optional<LitColor> (&pal)[16]) {
+    const HWND w = ::GetConsoleWindow();
+    if (w == nullptr || !::IsWindowVisible(w)) return;
+    CONSOLE_SCREEN_BUFFER_INFOEX info{};
+    info.cbSize = sizeof info;
+    if (!::GetConsoleScreenBufferInfoEx(::GetStdHandle(STD_OUTPUT_HANDLE), &info)) return;
+    auto lit = [](COLORREF c) {
+        return LitColor::rgb(GetRValue(c), GetGValue(c), GetBValue(c));
+    };
+    // The console's table is in BGR-bit order (1 = blue, 4 = red); ANSI's
+    // is RGB-bit (1 = red, 4 = blue): swap bits 0 and 2.
+    for (int i = 0; i < 16; ++i) {
+        const int k = (i & 0b1010) | ((i & 1) << 2) | ((i & 4) >> 2);
+        if (!pal[i]) pal[i] = lit(info.ColorTable[k]);
+    }
+    if (!fg || !bg) {
+        fg = lit(info.ColorTable[info.wAttributes & 0xF]);
+        bg = lit(info.ColorTable[(info.wAttributes >> 4) & 0xF]);
+    }
+}
+}  // namespace
+#endif
 
 auto Device::create(Options cfg) -> Result<Device> {
     // Move the terminal through the type-state chain: Cooked → Raw → AltScreen
@@ -361,6 +404,9 @@ auto Device::create(Options cfg) -> Result<Device> {
             if (want_5522 && ps < 0)  ps = take_rpm(resp);
             take_colors();
         }
+#if MAYA_OS_WINDOWS
+        if (want_colors && !(term_fg && term_bg)) console_colors(term_fg, term_bg, term_pal);
+#endif
         if (term_fg && term_bg) theme::set_terminal_colors(*term_fg, *term_bg);
         for (int k = 0; k < 16; ++k)
             if (term_pal[k]) theme::set_terminal_palette(k, *term_pal[k]);

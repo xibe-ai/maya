@@ -184,10 +184,10 @@ private:
     /// ramp is one ramp; unmeasured palette stops snap, so the terminal's
     /// palette still drives the hues and nothing is guessed.
     [[nodiscard]] static Color interpolate(Color a, Color b, float t) {
-        const Theme& th = theme::live();
-        const LitColor la = theme::measure(th.resolve(a));
-        const LitColor lb = theme::measure(th.resolve(b));
-        if (!la.has_channels() || !lb.has_channels()) return t < 0.5f ? a : b;
+        // By slot (theme::measured): a Background stop is the canvas, not the ink.
+        const LitColor la = theme::measured(a);
+        const LitColor lb = theme::measured(b);
+        if (!la.has_channels() || !lb.has_channels()) return theme::blend(a, b, t);
         const LitColor m = oklab::mix(la, lb, std::clamp(static_cast<double>(t), 0.0, 1.0));
         return Color::rgb(m.r(), m.g(), m.b());
     }

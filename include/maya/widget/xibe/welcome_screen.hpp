@@ -812,7 +812,11 @@ private:
     // not compile, because Color has no channels to compare.
     static bool color_eq_(const Color& a_in, const Color& b_in) noexcept {
         const Theme& th = theme::live();
-        return th.resolve(a_in) == th.resolve(b_in);
+        const LitColor a = th.resolve(a_in), b = th.resolve(b_in);
+        if (a != b) return false;
+        // theme::native resolves Text AND Background to Default; they paint
+        // the ink and the canvas, which are not the same shade.
+        return a.has_channels() || theme::is_canvas(a_in) == theme::is_canvas(b_in);
     }
 
     static std::string small_caps_(std::string_view s) {

@@ -397,7 +397,7 @@ private:
                 .sides  = BorderSides{false, false, false, true}, // left only
                 .colors = BorderColors{
                     .left = live_ ? rail_color()
-                                  : dim(theme::live().resolve(cfg_.accent)),
+                                  : dim(theme::measured(cfg_.accent)),
                 },
             };
         }
@@ -415,16 +415,29 @@ private:
     std::int64_t elapsed_ms_ = 0; // host-supplied reasoning duration (0 = hide)
 
     // A dimmer variant of a color for the settled rail (recede once done).
-    static LitColor dim(LitColor c) noexcept { return c.darken(0.45f); }
+    // Unmeasured (no channels to darken): the terminal's own faint.
+    static LitColor dim(LitColor c) noexcept {
+        return c.has_channels() ? c.darken(0.45f) : c.faint();
+    }
+
+    // A blend between two INKS (neither is the canvas). theme::native
+    // resolves Text to Default, which anim::lerp reads as the canvas, so a
+    // muted→text ramp would fade toward the background. Measured by slot
+    // (theme::measured) both ends carry channels and blend in OKLab;
+    // unmeasured, snap to the nearer end: the user's own ink, never a guess.
+    [[nodiscard]] static LitColor ink_lerp(LitColor a, LitColor b, double t) noexcept {
+        if (a.has_channels() && b.has_channels()) return maya::anim::lerp(a, b, t);
+        return t < 0.5 ? a : b;
+    }
 
     // Rail hue while live: breathes between dim and full accent in lockstep
     // with the body pulse (same pulse01 phase) so the whole block feels alive
     // while thinking. Flat accent when pulse is off.
     [[nodiscard]] LitColor rail_color() const {
-        const LitColor accent = theme::live().resolve(cfg_.accent);
-        if (!(cfg_.pulse && live_)) return accent;
-        return maya::anim::lerp(dim(accent), accent,
-                                0.45 + 0.55 * pulse01());
+        // Measured, so a native (named) accent has channels to darken.
+        const LitColor accent = theme::measured(cfg_.accent);
+        if (!(cfg_.pulse && live_)) return theme::live().resolve(cfg_.accent);
+        return ink_lerp(dim(accent), accent, 0.45 + 0.55 * pulse01());
     }
 
     [[nodiscard]] std::size_t reasoning_chars() const noexcept {
@@ -497,7 +510,7 @@ private:
         // ✦ sigil in the accent hue.
         {
             const LitColor accent = theme::live().resolve(cfg_.accent);
-            push("\xe2\x9c\xa6 ", Style{}.with_fg(live_ ? accent : dim(accent)));
+            push("\xe2\x9c\xa6 ", Style{}.with_fg(live_ ? accent : dim(theme::measured(cfg_.accent))));
         }
 
         // The header WORD ("Thinking" / "Reasoned") renders identically in
@@ -628,10 +641,11 @@ private:
         // Resolved up front: everything below BLENDS these (lerp, darken), and
         // blending needs channels. cfg_ holds Color so a host may configure a
         // theme slot; this is the boundary where it becomes a painted colour.
-        const Theme& th_    = theme::live();
-        const LitColor fg     = th_.resolve(cfg_.body_fg);
-        const LitColor bright = th_.resolve(cfg_.body_fg_bright);
-        const LitColor waypoint = th_.resolve(cfg_.waypoint_fg);
+        // Measured by slot: under theme::native a Text end resolves to
+        // Default, which a blend would otherwise read as the canvas.
+        const LitColor fg       = theme::measured(cfg_.body_fg);
+        const LitColor bright   = theme::measured(cfg_.body_fg_bright);
+        const LitColor waypoint = theme::measured(cfg_.waypoint_fg);
         ComponentElement comp;
         comp.render = [body = std::move(body), fg, bright, waypoint,
                        grad, pulse, cap, structured, more_hint = std::move(more_hint)]
@@ -660,7 +674,7 @@ private:
                 to = bright;
                 if (pulse) {
                     const double k = 0.62 + 0.38 * pulse01();
-                    to = maya::anim::lerp(fg, bright, k);
+                    to = ink_lerp(fg, bright, k);
                 }
             }
             int idx = 0;
@@ -1006,7 +1020,7 @@ private:
             if constexpr (std::is_same_v<T, TextElement>) {
                 const double t = total <= 1 ? 1.0
                     : static_cast<double>(idx) / static_cast<double>(total - 1);
-                const LitColor base = maya::anim::lerp(from, to, t);
+                const LitColor base = ink_lerp(from, to, t);
                 const bool beat = structured && is_beat(node.content);
                 if (beat) {
                     node.style = node.style.with_fg(waypoint).with_bold();

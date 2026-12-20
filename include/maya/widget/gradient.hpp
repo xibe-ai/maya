@@ -39,9 +39,10 @@ namespace detail {
 [[nodiscard]] inline Color lerp_color(Color from, Color to, float t) noexcept {
     const Theme& th = theme::live();
     const LitColor ra = th.resolve(from), rb = th.resolve(to);
-    const LitColor a = theme::measure(ra), b = theme::measure(rb);
+    // By slot (theme::measured): a Background end is the canvas, not the ink.
+    const LitColor a = theme::measured(from), b = theme::measured(to);
     if (!a.has_channels() || !b.has_channels())
-        return t < 0.5f ? Color{ra} : Color{rb};
+        return theme::blend(from, to, t);   // canvas ends go faint, never the ink
     auto mix = [t](std::uint8_t x, std::uint8_t y) -> std::uint8_t {
         float v = static_cast<float>(x) + (static_cast<float>(y) - x) * t;
         return static_cast<std::uint8_t>(v + 0.5f);
