@@ -1,5 +1,6 @@
 // src/device/create.cpp — take the terminal: raw mode, screen, probes.
 #include "internal.hpp"
+#include "maya/core/target.hpp"   // MAYA_OS_*
 
 #include <cctype>
 #include <optional>

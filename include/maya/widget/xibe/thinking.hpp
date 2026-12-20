@@ -1145,7 +1145,7 @@ inline Element rocket(const ThinkingFrame& f) {
                 const double pos = c + t * speed;
                 const auto slot = static_cast<std::uint64_t>(std::floor(pos / 3.0));
                 if (unit(slot * 3 + static_cast<std::uint64_t>(layer) * 7919) < 0.65) continue;
-                if (static_cast<int>(std::floor(pos)) % 3 != 0) continue;
+                if (static_cast<std::int64_t>(std::floor(pos)) % 3 != 0) continue;
                 g = layer == 2 ? "─" : layer == 1 ? "∙" : "·";
                 col = mix(kBg, kText, 0.3 + layer * 0.25);
             }
@@ -1634,7 +1634,7 @@ inline Element nyan(const ThinkingFrame& f) {
         const int trail = art - 5 - 4 + bob;   // the cat is five wide, then sky
         for (int c = 0; c < trail; ++c) {
             const int step = ((c / 3) % 2 + static_cast<int>(f.now_ms / 220)) % 2;   // the flap
-            const int band = ((static_cast<int>(std::floor(c * 0.35 - t * 6.0)) + step) % 6 + 6) % 6;
+            const int band = static_cast<int>(((static_cast<std::int64_t>(std::floor(c * 0.35 - t * 6.0)) + step) % 6 + 6) % 6);
             const double env = edge_fade(c, 2 * trail, 5.0);
             const Color top = mix(kBg, spectrum_at(band / 5.0), env);
             const Color bot = mix(kBg, spectrum_at(((band + 1) % 6) / 5.0), env);
@@ -1698,7 +1698,7 @@ inline Element tunnel(const ThinkingFrame& f) {
             const double z = 6.0 / dist;   // depth
             const double ang = std::atan2(dy, dx);
             const bool ring = frac(z + t * 2.2) < 0.5;
-            const bool tile = (static_cast<int>(std::floor(ang / 3.14159 * 4.0 + t * 0.7)) & 1) != 0;
+            const bool tile = (static_cast<std::int64_t>(std::floor(ang / 3.14159 * 4.0 + t * 0.7)) & 1) != 0;
             const double v = ring != tile ? 1.0 : 0.3;
             const double shade = std::min(1.0, dist / (mid + 0.5));   // the far end is dark
             return mix(kBg, hue_at(z * 0.35 + t * 0.5), v * shade * edge_fade(c, art, 2.0));
