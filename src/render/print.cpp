@@ -337,7 +337,13 @@ std::string render_to_string(const Element& root, int width) {
         // Build row string, then trim trailing spaces.
         std::size_t row_start = result.size();
         for (int x = 0; x < width; ++x) {
-            char32_t ch = canvas.get(x, y).character;
+            const Cell c = canvas.get(x, y);
+            // The second half of a wide glyph is not a character. Printed as
+            // the space it holds, every CJK character came out followed by
+            // one: `xibe config` showed "2026-12-21_实测" as "2026-12-21_实 测 "
+            // when piped. The ANSI variant below always skipped it.
+            if (c.width == 2) continue;
+            char32_t ch = c.character;
             if (ch == U'\0') ch = U' ';
             detail::encode_utf8(ch, result);
         }

@@ -169,6 +169,17 @@ TEST_CASE("report::Table aligns by display width") {
     CHECK(col_of(ls[1], "/a") == col_of(ls[2], "/b"));
 }
 
+TEST_CASE("render_to_string prints a wide glyph once, not glyph + space") {
+    // `xibe config` piped showed "2026-12-21_实测Xibe终端" as "实 测 Xibe终 端 ": the
+    // second cell of each wide glyph came out as a space.
+    report::Table t;
+    t.indent = 0;
+    t.rows.push_back({{"rag"}, {"/tmp/2026-12-21_\xe5\xae\x9e\xe6\xb5\x8bXibe\xe7\xbb\x88\xe7\xab\xaf"}});
+    const auto ls = lines_of(render_to_string(t.build(), 80));
+    REQUIRE(ls.size() == 1);
+    CHECK(ls[0].find("2026-12-21_\xe5\xae\x9e\xe6\xb5\x8bXibe\xe7\xbb\x88\xe7\xab\xaf") != std::string::npos);
+}
+
 TEST_CASE("report::Table widths line up rows printed one at a time") {
     auto one = [](std::string a, std::string b) {
         report::Table t;
