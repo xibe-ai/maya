@@ -55,7 +55,13 @@ enum class AgentEventStatus : std::uint8_t {
     Failed,     // exception or non-zero exit → bright_red ✗
     Rejected,   // user denied permission → bright_yellow ⊘
     Cancelled,  // the user stopped it (Esc) → muted ⊘, nothing went wrong
+    Detached,   // the call returned, its work goes on elsewhere → info ↗
 };
+
+// Settled: the event's bytes never change again.
+[[nodiscard]] constexpr bool is_terminal(AgentEventStatus s) noexcept {
+    return s != AgentEventStatus::Pending && s != AgentEventStatus::Running;
+}
 
 struct AgentTimelineEvent {
     std::string             name;                 // Display name e.g. "Bash"
@@ -292,10 +298,7 @@ private:
             const auto& ev = cfg_.events[i];
             // No spacer: a panel's half-block lips already leave half a
             // row above and below it, so neighbours sit a row apart.
-            const bool terminal = ev.status == AgentEventStatus::Done
-                               || ev.status == AgentEventStatus::Failed
-                               || ev.status == AgentEventStatus::Rejected
-                               || ev.status == AgentEventStatus::Cancelled;
+            const bool terminal = is_terminal(ev.status);
             auto ev_sp = std::make_shared<const AgentTimelineEvent>(ev);
             ComponentElement comp;
             comp.render = [ev_sp, terminal, frame = cfg_.frame,
@@ -451,10 +454,7 @@ private:
         using namespace dsl;
         const auto& ev       = cfg_.events[i];
         const bool is_last   = (i + 1 == cfg_.events.size());
-        const bool is_terminal = (ev.status == AgentEventStatus::Done
-                               || ev.status == AgentEventStatus::Failed
-                               || ev.status == AgentEventStatus::Rejected
-                               || ev.status == AgentEventStatus::Cancelled);
+        const bool is_terminal = maya::is_terminal(ev.status);
 
         // A prose (markdown) body wraps, so its height depends on the width
         // it is drawn at. A component in this bordered card is measured at
@@ -958,6 +958,9 @@ private:
             case AgentEventStatus::Cancelled:
                 return dsl::text(std::string_view{"\xe2\x8a\x98"},
                                  Style{}.with_fg(Color::slot(ThemeSlot::Muted)).with_bold());
+            case AgentEventStatus::Detached:
+                return dsl::text(std::string_view{"\xe2\x86\x97"},   // ↗
+                                 Style{}.with_fg(Color::slot(ThemeSlot::Info)).with_bold());
         }
         return dsl::text(std::string_view{"\xe2\x97\x8b"},
                          Style{}.with_fg(Color::slot(ThemeSlot::Muted)));
@@ -1011,6 +1014,7 @@ private:
             case AgentEventStatus::Failed:   return Color::slot(ThemeSlot::Error);
             case AgentEventStatus::Rejected: return Color::slot(ThemeSlot::Warning);
             case AgentEventStatus::Cancelled: return Color::slot(ThemeSlot::Muted);
+            case AgentEventStatus::Detached: return Color::slot(ThemeSlot::Info);
             case AgentEventStatus::Running:  return Color::slot(ThemeSlot::Primary);
             case AgentEventStatus::Pending:
             case AgentEventStatus::Done:     return Color::slot(ThemeSlot::Muted);
