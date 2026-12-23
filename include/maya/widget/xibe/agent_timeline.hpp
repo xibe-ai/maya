@@ -134,10 +134,15 @@ struct AgentTimelineEvent {
     // "⋯ 14 earlier" above the children, when the host trimmed older ones.
     int children_hidden = 0;
     // While running: lines drawn UNDER the children (what the agent is
-    // writing right now, newest last), one row each, clipped. Lets the
-    // outcome type out beneath the calls it came from instead of landing
-    // in one go when the run ends. Empty = none.
-    std::vector<std::string> trailer;
+    // thinking and writing right now, newest last), one row each, clipped.
+    // Lets the outcome type out beneath the calls it came from instead of
+    // landing in one go when the run ends, and shows a model that reasons
+    // before it acts doing so. Empty = none.
+    struct TrailerLine {
+        std::string text;
+        bool        thought = false;   // reasoning: quieter than what it says
+    };
+    std::vector<TrailerLine> trailer;
     AgentTimelineOrigin      origin;      // empty: an ordinary call
     // Detached: where its work went, under whatever it printed first.
     std::string              departure;
@@ -335,6 +340,12 @@ private:
         return (v(std::move(rows)) | grow(1.0f)).build();
     }
 
+    // What the agent says is text; what it thinks is quieter, as the
+    // transcript's reasoning block is.
+    [[nodiscard]] static Style trailer_style(bool thought) {
+        return thought ? look::tone::note() : Style{}.with_fg(Color::slot(ThemeSlot::Text));
+    }
+
     static void filled_event(std::vector<Element>& out, const AgentTimelineEvent& ev,
                              bool terminal, int frame) {
         using namespace dsl;
@@ -381,10 +392,14 @@ private:
                     h(detail_text(kid.detail, dim_st)) | shrink(1.0f)
                 ) | grow(1.0f)).build());
         }
+        // What the agent is thinking and writing, above the body: while it
+        // runs the body is its progress row, which stays the card's last
+        // line whether or not a call has been made yet.
         if (active)
             for (const auto& line : ev.trailer)
-                well.push_back((h(text(line, Style{}.with_fg(Color::slot(ThemeSlot::Text)))
-                                  | clip | shrink(1.0f)) | grow(1.0f)).build());
+                well.push_back((h(
+                    text(line.thought ? "\xe2\x9c\xa6 " : "", look::tone::soft()) | shrink(0.0f),   // ✦
+                    text(line.text, trailer_style(line.thought)) | clip | shrink(1.0f)) | grow(1.0f)).build());
 
         // A settled call's body may live only behind body_shared.
         const ToolBodyPreview::Config& body = ev.body_shared ? *ev.body_shared : ev.body;
@@ -772,15 +787,14 @@ private:
         if (!ev.departure.empty())
             out.push_back((h(h(body_rule) | shrink(0.0f), h(departure_row(ev.departure)) | shrink(1.0f))
                            | grow(1.0f)).build());
-        // Running: what the agent is writing, under its calls.
+        // Running: what the agent is thinking and writing, under its calls.
         if (!is_terminal && !ev.trailer.empty()) {
-            const Style said_st = Style{}.with_fg(Color::slot(ThemeSlot::Text));
             const Style mark_st = Style{}.with_fg(ev.category_color).with_dim();
             for (const auto& line : ev.trailer)
                 out.push_back((h(
                     h(body_rule) | shrink(0.0f),
-                    text("\xe2\x96\xb8 ", mark_st) | shrink(0.0f),   // ▸
-                    text(line, said_st) | clip | shrink(1.0f)
+                    text(line.thought ? "\xe2\x9c\xa6 " : "\xe2\x96\xb8 ", mark_st) | shrink(0.0f),   // ✦ ▸
+                    text(line.text, trailer_style(line.thought)) | clip | shrink(1.0f)
                 ) | grow(1.0f)).build());
         }
     }

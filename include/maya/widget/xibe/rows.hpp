@@ -523,11 +523,13 @@ struct ChildOutput {
     std::string text;
     bool        failed = false;
     bool        more = false;      // "⋯ more in the full log"
+    bool        thought = false;   // what the agent is thinking, not saying
     operator Element() const {                                                 // NOLINT
         const std::string rail = std::string{"   "} + look::mark::rail_dash + " ";
         if (more)
             return Line::row({Span{rail + look::mark::more + " more in the full log", look::tone::note()}}).build();
-        Span b{text, failed ? look::tone::plain(look::ink::status_error) : look::tone::soft(look::ink::text)};
+        Span b{text, failed ? look::tone::plain(look::ink::status_error)
+                   : thought ? look::tone::note() : look::tone::soft(look::ink::text)};
         b.fill = true;
         return Line::row({Span{rail, look::tone::soft(failed ? look::ink::status_error : look::ink::muted)},
                           std::move(b)}).build();
