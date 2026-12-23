@@ -69,6 +69,10 @@ inline constexpr Color brand     = slot(ThemeSlot::Accent);      // xibe identit
 inline constexpr Color brand_alt = slot(ThemeSlot::Primary);     // agents, flagship
 inline constexpr Color role_info = slot(ThemeSlot::Info);        // context shift, vcs, Ask
 inline constexpr Color highlight = slot(ThemeSlot::Primary);     // palette, mentions
+// Work that left the turn (↗) and came back later (↙). Never a status hue nor
+// the hue of what goes there (agents, commands), so it reads apart from both
+// on the same card. Edits share it, but an edit never runs in the background.
+inline constexpr Color away      = slot(ThemeSlot::Accent);
 
 // Short names xibe's view code has always used. Same slots.
 inline constexpr Color fg      = text;
@@ -276,6 +280,7 @@ inline constexpr char down[] = "\xe2\x86\x93";   // ↓
 inline constexpr char updown[] = "\xe2\x86\x91\xe2\x86\x93";   // ↑↓
 inline constexpr char leftright[] = "\xe2\x86\x90\xe2\x86\x92"; // ←→
 inline constexpr char external[] = "\xe2\x86\x97";  // ↗
+inline constexpr char returned[] = "\xe2\x86\x99";  // ↙ back from the background
 inline constexpr char upgrade[] = "\xe2\xac\x86";   // ⬆
 inline constexpr char restore[] = "\xe2\x86\xba";   // ↺
 inline constexpr char redo[] = "\xe2\x86\xbb";   // ↻

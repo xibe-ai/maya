@@ -53,6 +53,8 @@ struct AgentWindow {
         // What typing does, for the footer ("message", "carry it on").
         // Empty: typing does nothing, so the footer doesn't offer it.
         std::string          write;
+        // One more key the host offers here ("ctrl+b background"). Empty: none.
+        std::string          also;
         Color                frame = Color::slot(ThemeSlot::Accent);
         std::vector<Element> rows;     // the conversation, top to bottom
         Scroll*              scroll = nullptr;
@@ -111,6 +113,7 @@ struct AgentWindow {
             const Style dim = Style{}.with_fg(Color::slot(ThemeSlot::Muted));
             const std::string hint = std::string{"\xe2\x86\x91\xe2\x86\x93 scroll"}   // ↑↓
                 + (c.write.empty() ? "" : " \xc2\xb7 type to " + c.write)
+                + (c.also.empty() ? "" : " \xc2\xb7 " + c.also)
                 + " \xc2\xb7 esc back";
             foot.push_back(detail::hstack().width(Dimension::percent(100))(
                 text(hint, dim) | clip | grow(1.0f) | shrink(1.0f),

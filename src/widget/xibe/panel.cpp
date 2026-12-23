@@ -387,6 +387,19 @@ std::vector<Element> Panel::render_item(const Item& r, int index) const {
             lruns.push_back({label_at + i, j - i, h ? hot_style : tint(label_style)});
             i = j;
         }
+    } else if (!r.spans.empty() && !r.leading.empty()) {
+        lruns.pop_back();
+        std::size_t at = 0;
+        const auto run = [&](std::size_t to, Style st) {
+            to = std::min(to, r.leading.size());
+            if (to > at) lruns.push_back({label_at + at, to - at, tint(st)});
+            at = std::max(at, to);
+        };
+        for (const auto& s : r.spans) {
+            run(s.from, label_style);
+            run(s.to, s.style);
+        }
+        run(r.leading.size(), label_style);
     }
 
     // Trailing: the control, then its origin. A plain `trailing` string is

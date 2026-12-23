@@ -90,6 +90,10 @@ public:
         // LOOP, before the queued count.
         std::string agents;
         Color       agents_color = Color::slot(ThemeSlot::Info);
+        // The chip's mark (◆ when empty), and the key that opens what it
+        // counts ("^D"), drawn after the label like any other key.
+        std::string agents_glyph;
+        std::string agents_key;
 
         // LOOP mode: the caller re-sends one armed message after every
         // completed turn until the user toggles it off. When `loop` is set
@@ -634,6 +638,8 @@ public:
             Color muted_color;
             Color profile_color;
             std::string profile_label;
+            std::string agents_glyph;
+            std::string agents_key;
         };
         RightInputs ri{
             has_text,
@@ -652,6 +658,8 @@ public:
             muted,
             cfg_.profile.color,
             std::string{cfg_.profile.label},
+            cfg_.agents_glyph.empty() ? std::string{"\xe2\x97\x86"} : cfg_.agents_glyph,   // ◆
+            cfg_.agents_key,
         };
 
         Element hint_element = component(
@@ -753,8 +761,9 @@ public:
                     && width_of(loop_seg) + chip_cols <= budget;
                 const int loop_cols = show_loop ? width_of(loop_seg) : 0;
                 Element agents_seg = h(
-                    text("\xe2\x97\x86 ", Style{}.with_fg(ri.agents_color)),   // ◆
+                    text(ri.agents_glyph + " ", Style{}.with_fg(ri.agents_color)),
                     text(ri.agents, Style{}.with_fg(ri.agents_color).with_bold()),
+                    text(ri.agents_key.empty() ? std::string{} : " " + ri.agents_key, fg_dim_(ri.muted_color)),
                     dot()).build();
                 const bool show_agents = !ri.agents.empty()
                     && loop_cols + width_of(agents_seg) + chip_cols <= budget;

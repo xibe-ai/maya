@@ -53,6 +53,12 @@ struct Item {
     // nothing at all, so no existing row changes.
     std::vector<Color> swatch;
 
+    // Bytes [from, to) of `leading` in a style of their own: a row whose
+    // words don't all weigh the same. In order, not overlapping; used only
+    // when `highlight` is empty.
+    struct Span { std::size_t from = 0, to = 0; Style style{}; };
+    std::vector<Span> spans;
+
     // The trailing cell. `Label` covers every picker row; the other
     // alternatives are the editable controls a settings row carries.
     Control control = Label{};

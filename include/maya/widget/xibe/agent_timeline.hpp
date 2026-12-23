@@ -55,13 +55,24 @@ enum class AgentEventStatus : std::uint8_t {
     Failed,     // exception or non-zero exit → bright_red ✗
     Rejected,   // user denied permission → bright_yellow ⊘
     Cancelled,  // the user stopped it (Esc) → muted ⊘, nothing went wrong
-    Detached,   // the call returned, its work goes on elsewhere → info ↗
+    Detached,   // the call returned, its work goes on elsewhere → ↗
 };
 
 // Settled: the event's bytes never change again.
 [[nodiscard]] constexpr bool is_terminal(AgentEventStatus s) noexcept {
     return s != AgentEventStatus::Pending && s != AgentEventStatus::Running;
 }
+
+// Work that wasn't done by a call right here: it ran in the background and
+// has come back. Drawn as a strip across the top of its card, in the
+// background's own hue whatever the outcome, so it can't pass for a call the
+// agent just made.
+struct AgentTimelineOrigin {
+    std::string headline;             // "Command failed"
+    std::string facts;                // "exit 3 · proc-2 · 16:42", first to give way
+    std::vector<std::string> notes;   // lines above the output: what the user told it
+    [[nodiscard]] bool empty() const noexcept { return headline.empty(); }
+};
 
 struct AgentTimelineEvent {
     std::string             name;                 // Display name e.g. "Bash"
@@ -127,6 +138,9 @@ struct AgentTimelineEvent {
     // outcome type out beneath the calls it came from instead of landing
     // in one go when the run ends. Empty = none.
     std::vector<std::string> trailer;
+    AgentTimelineOrigin      origin;      // empty: an ordinary call
+    // Detached: where its work went, under whatever it printed first.
+    std::string              departure;
 };
 
 struct AgentTimelineStat {
@@ -326,6 +340,7 @@ private:
         using namespace dsl;
         const bool active = !terminal;
         std::vector<Element> in;   // the call's panel, header first
+        if (!ev.origin.empty()) in.push_back(origin_strip(ev.origin, 0));
         const Style dst = Style{}.with_fg(Color::slot(ThemeSlot::Text));
         Element detail_el = active && frame > 0 ? shimmer_text(ev.detail, dst, frame)
                                                 : detail_text(ev.detail, dst);
@@ -350,6 +365,7 @@ private:
         // panel, starting under the tool name, so the header reads as the
         // panel's title and the output as what it holds.
         std::vector<Element> well;
+        for (const auto& line : ev.origin.notes) well.push_back(origin_note(line));
         // The calls an agent made: one quiet row each.
         if (ev.children && !ev.children->empty()) {
             const Style dim_st = Style{}.with_fg(Color::slot(ThemeSlot::Muted));
@@ -377,6 +393,7 @@ private:
             const auto* t = as_text(body_el);
             if (!(t && t->content.empty())) well.push_back(std::move(body_el));
         }
+        if (!ev.departure.empty()) well.push_back(departure_row(ev.departure));
         if (!well.empty()) {
             // Indented two cells, so it starts at the name chip; a cell of
             // padding inside puts the text under the name itself. Without
@@ -463,7 +480,7 @@ private:
         // card directly instead, laid out with everything else.
         if (!look::filled()) {
             const auto& b = ev.body_shared ? *ev.body_shared : ev.body;
-            if (b.kind == ToolBodyPreview::Kind::Markdown) {
+            if (b.kind == ToolBodyPreview::Kind::Markdown || !ev.origin.empty()) {
                 AgentTimelineEvent e = ev;
                 if (ev.body_shared) e.body = *ev.body_shared;
                 build_event_body(rows, e, is_terminal, is_terminal ? 0 : cfg_.frame,
@@ -514,6 +531,7 @@ private:
                                cc = ev.category_color, status = ev.status,
                                body = ev.body_shared,
                                kids = ev.children, kids_hidden = ev.children_hidden,
+                               departure = ev.departure,
                                glyph_copy = std::move(glyph), sid = look::shape_id()]
                               (int /*w*/, int /*h*/) -> Element {
                     const look::ShapeScope in_shape{sid};
@@ -523,6 +541,7 @@ private:
                     e.body = *body;   // materialized ONLY on a cache miss
                     e.children = kids;
                     e.children_hidden = kids_hidden;
+                    e.departure = departure;
                     std::vector<Element> sub;
                     sub.reserve(4);
                     build_event_body(sub, e, /*is_terminal=*/true,
@@ -627,6 +646,8 @@ private:
         Element detail_el = is_active && frame > 0
             ? shimmer_text(ev.detail, dst, frame)
             : detail_text(ev.detail, dst);
+        // Over the name chip, so strip and header read as one title.
+        if (!ev.origin.empty()) out.push_back(origin_strip(ev.origin, 6));
         Element detail_cell = band
             ? (h(text("  "), std::move(detail_el), text(" ")) | bgc(*band)
                    | grow(1.0f) | shrink(1.0f)).build()
@@ -701,6 +722,8 @@ private:
                                | grow(1.0f)).build());
             }
         };
+        for (const auto& line : ev.origin.notes)
+            out.push_back((h(h(body_rule) | shrink(0.0f), origin_note(line)) | grow(1.0f)).build());
         const bool has_kids = ev.children && !ev.children->empty();
         // Running: status first (what it is doing now), work below it.
         // Settled: the work, then its report -- read top to bottom like a
@@ -746,6 +769,9 @@ private:
                 push_body();
             }
         }
+        if (!ev.departure.empty())
+            out.push_back((h(h(body_rule) | shrink(0.0f), h(departure_row(ev.departure)) | shrink(1.0f))
+                           | grow(1.0f)).build());
         // Running: what the agent is writing, under its calls.
         if (!is_terminal && !ev.trailer.empty()) {
             const Style said_st = Style{}.with_fg(Color::slot(ThemeSlot::Text));
@@ -757,6 +783,39 @@ private:
                     text(line, said_st) | clip | shrink(1.0f)
                 ) | grow(1.0f)).build());
         }
+    }
+
+    // ── Background work ────────────────────────────────────────────────
+    // " ↙ BACKGROUND  Command failed  exit 3 · proc-2 · 16:42": a solid chip,
+    // then a band of the same hue to the card's edge. Without measurable
+    // colours the chip is inverse and the band plain.
+    static Element origin_strip(const AgentTimelineOrigin& o, int indent) {
+        using namespace dsl;
+        const Style ink = Style{}.with_fg(Color::slot(ThemeSlot::Text));
+        auto said = h(
+            text("  " + o.headline, ink.with_bold()) | nowrap | shrink(0.0f),
+            h(Element{TextElement{.content = o.facts.empty() ? std::string{} : "  " + o.facts,
+                                  .style = ink, .wrap = TextWrap::TruncateEnd}}) | shrink(1.0f));
+        const auto band = band_bg(AgentEventStatus::Done, look::ink::away);
+        Element cell = band ? (std::move(said) | bgc(*band) | grow(1.0f) | shrink(1.0f)).build()
+                            : (std::move(said) | shrink(1.0f)).build();
+        return (h(
+            text(std::string(static_cast<std::size_t>(indent), ' ')) | shrink(0.0f),
+            text(" " + std::string{look::mark::returned} + " BACKGROUND ",
+                 chip_style(AgentEventStatus::Done, look::ink::away)) | nowrap | shrink(0.0f),
+            std::move(cell)
+        ) | grow(1.0f)).build();
+    }
+    static Element origin_note(const std::string& line) {
+        return Element{TextElement{.content = line,
+                                   .style = Style{}.with_fg(Color::slot(ThemeSlot::Text)).with_italic(),
+                                   .wrap = TextWrap::TruncateEnd}};
+    }
+    static Element departure_row(const std::string& line) {
+        using namespace dsl;
+        return (h(text(std::string{look::mark::external} + " ",
+                       Style{}.with_fg(look::ink::away).with_bold()) | shrink(0.0f),
+                  h(origin_note(line)) | shrink(1.0f)) | grow(1.0f)).build();
     }
 
     // ── Style helpers ──────────────────────────────────────────────────
@@ -959,8 +1018,8 @@ private:
                 return dsl::text(std::string_view{"\xe2\x8a\x98"},
                                  Style{}.with_fg(Color::slot(ThemeSlot::Muted)).with_bold());
             case AgentEventStatus::Detached:
-                return dsl::text(std::string_view{"\xe2\x86\x97"},   // ↗
-                                 Style{}.with_fg(Color::slot(ThemeSlot::Info)).with_bold());
+                return dsl::text(std::string_view{look::mark::external},
+                                 Style{}.with_fg(look::ink::away).with_bold());
         }
         return dsl::text(std::string_view{"\xe2\x97\x8b"},
                          Style{}.with_fg(Color::slot(ThemeSlot::Muted)));
@@ -1014,7 +1073,7 @@ private:
             case AgentEventStatus::Failed:   return Color::slot(ThemeSlot::Error);
             case AgentEventStatus::Rejected: return Color::slot(ThemeSlot::Warning);
             case AgentEventStatus::Cancelled: return Color::slot(ThemeSlot::Muted);
-            case AgentEventStatus::Detached: return Color::slot(ThemeSlot::Info);
+            case AgentEventStatus::Detached: return look::ink::away;
             case AgentEventStatus::Running:  return Color::slot(ThemeSlot::Primary);
             case AgentEventStatus::Pending:
             case AgentEventStatus::Done:     return Color::slot(ThemeSlot::Muted);

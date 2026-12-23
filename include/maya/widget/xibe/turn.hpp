@@ -139,6 +139,10 @@ public:
         // shapes don't use it.
         bool                  from_user = false;
 
+        // The body's own cards say what this turn is: no header row, but
+        // still a turn of its own (its rail, and the space before it).
+        bool                  untitled = false;
+
         // BARE mode: emit ONLY the body vstack — no header row, no rail
         // box (border + left padding), no checkpoint divider. The body
         // rows are assembled through the EXACT same is_blank-gated
@@ -321,7 +325,7 @@ private:
         //    turn stay byte-identical within a shape.
         if (look::filled()) {
             std::vector<Element> rows;
-            if (!cfg.continuation) {
+            if (!cfg.continuation && !cfg.untitled) {
                 rows.push_back(header);
                 if (!cfg.from_user) rows.push_back(blank().build());
             }
@@ -351,7 +355,7 @@ private:
         // to ~one ideal column, char-chopping every cell. grow(1)
         // claims the rail's full main-axis budget so child components
         // see the actual canvas width.
-        Element inner = cfg.continuation
+        Element inner = cfg.continuation || cfg.untitled
             ? (v(
                 body_rows,
                 error_block()
