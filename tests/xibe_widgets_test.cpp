@@ -73,6 +73,15 @@ TEST_CASE("rows: each kind is the row it names") {
     CHECK(text(rows::Window{.first = 11, .last = 40, .total = 300}).at(0)
           == "  12\xe2\x80\x93" "40 / 300 lines");
     CHECK(text(rows::Empty{"no thread matches"}).at(0) == "  no thread matches");
+    // A sentence longer than the pane wraps under its own first letter, not
+    // out into the margin.
+    const std::string long_one = "one two three four five six seven eight nine ten eleven twelve";
+    for (const Element& e : {Element{rows::Help{long_one}}, Element{rows::Empty{"none", long_one}}}) {
+        const auto wrapped = text(e, 24);
+        CHECK(wrapped.size() >= 3);
+        for (const auto& l : wrapped)
+            CHECK_MESSAGE((l.empty() || (l.starts_with("  ") && l[2] != ' ')), l);
+    }
     CHECK(text(rows::Command{.command = "npm test"}).at(0) == "$ npm test");
     CHECK(text(rows::KeyAction{.key = "Esc", .action = "close", .margin = false}).at(0) == "Esc close");
     // Numbered output: a first row has the number and a solid rail, a
