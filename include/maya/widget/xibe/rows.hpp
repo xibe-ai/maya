@@ -56,11 +56,13 @@ struct Stack {
 
 // ── words ──────────────────────────────────────────────────────────────────
 
-// A sentence that explains the pane. Receded, in the margin.
+// A sentence that explains the pane. Receded, in the margin; a long one
+// wraps under its own first letter, not under the margin.
 struct Help {
     std::string text;
     operator Element() const {                                                 // NOLINT
-        return Line{detail::kMargin + text, look::tone::soft()}.build();
+        return Line{Span{detail::kMargin, look::tone::soft(), TextWrap::NoWrap},
+                    Span{text, look::tone::soft()}}.build();
     }
 };
 
@@ -69,9 +71,11 @@ struct Empty {
     std::string text;
     std::string detail{};          // an optional second, quieter line
     operator Element() const {                                                 // NOLINT
-        if (detail.empty()) return Line{detail::kMargin + text, look::tone::note()}.build();
-        return Line::stack({Line{detail::kMargin + text, look::tone::note()},
-                            Line{detail::kMargin + detail, look::tone::soft()}});
+        const Line head{Span{detail::kMargin, look::tone::note(), TextWrap::NoWrap},
+                        Span{text, look::tone::note()}};
+        if (detail.empty()) return head.build();
+        return Line::stack({head, Line{Span{detail::kMargin, look::tone::soft(), TextWrap::NoWrap},
+                                       Span{detail, look::tone::soft()}}});
     }
 };
 
