@@ -57,7 +57,12 @@ static LitColor readable_fg(const Style& s, const Theme& th) noexcept {
 // contrast muted text keeps, so a dim label recedes without vanishing (the
 // reason SGR 2 was once switched off: Windows Terminal halves brightness and
 // dark inks disappeared).
-constexpr double kDimToward = 0.45, kDimFloor = 3.0;
+//
+// The floor is relative to the ink: dim keeps kDimKeep of the ink's contrast
+// above 1:1, capped at kDimFloor. A flat min(3:1, own contrast) made dim a
+// no-op for every ink already under 3:1 -- native's muted (a palette's
+// bright black, ~2.6:1) drew the same dimmed or not.
+constexpr double kDimToward = 0.45, kDimFloor = 3.0, kDimKeep = 0.6;
 
 // The ink a style paints, `dim` included: what build_sgr, the differential
 // path and look_of all emit, so the three cannot disagree. nullopt = no ink
@@ -81,7 +86,7 @@ static std::optional<LitColor> styled_fg(const Style& s, const Theme& th, int le
     // crush the step); a theme's own RGB ink is degraded like any other.
     if (mi.kind() == ColorKind::Rgb && mg.kind() == ColorKind::Rgb
         && (level >= 3 || ink.kind() == ColorKind::Rgb)) {
-        const double floor = std::min(kDimFloor, oklab::contrast(mi, mg));
+        const double floor = std::min(kDimFloor, 1.0 + (oklab::contrast(mi, mg) - 1.0) * kDimKeep);
         return oklab::ensure_contrast(oklab::mix(mi, mg, kDimToward), {mg}, floor);
     }
     if (ink.kind() == ColorKind::Rgb) return fg;            // an RGB ink on an unknown ground: leave it
