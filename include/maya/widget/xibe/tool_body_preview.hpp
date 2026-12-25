@@ -126,8 +126,8 @@ public:
         // this ..."). Empty = no row.
         std::string note;
 
-        // Markdown: a quiet row under the prose ("⋯ 40 more lines · ^O to
-        // read"). Empty = no row.
+        // Markdown, BashOutput: a quiet row under the text ("⋯ 40 more lines
+        // · ^O to read"). Empty = no row.
         std::string footer;
 
         // FileRead: gutter starts at this line number.
@@ -511,9 +511,14 @@ private:
             return cfg_.is_streaming ? placeholder_or_blank("awaiting output")
                                      : blank();
         }
-        if (auto e = try_render_test_summary())     return *e;
-        if (auto e = try_render_compiler_errors())  return *e;
-        return bash_output_tail();
+        const auto with_footer = [&](Element body) -> Element {
+            if (cfg_.footer.empty()) return body;
+            return v(std::move(body),
+                     make_row("   ", Style{}, cfg_.footer, Style{}.with_fg(muted()).with_italic())).build();
+        };
+        if (auto e = try_render_test_summary())     return with_footer(std::move(*e));
+        if (auto e = try_render_compiler_errors())  return with_footer(std::move(*e));
+        return with_footer(bash_output_tail());
     }
 
     // Fallback for bash: row-marker is "  >" so each tail line reads as
