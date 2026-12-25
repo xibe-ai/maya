@@ -89,7 +89,12 @@ public:
         // a ◆ chip with this label ("2 agents"). Empty hides it. Sheds after
         // LOOP, before the queued count.
         std::string agents;
+        // The least worth showing ("2"): drawn instead where `agents` doesn't
+        // fit, and then without the key. Work going on is never hidden while
+        // this fits: the status on the left goes first.
+        std::string agents_short;
         Color       agents_color = Color::slot(ThemeSlot::Info);
+
         // The chip's mark (◆ when empty), and the key that opens what it
         // counts ("^D"), drawn after the label like any other key.
         std::string agents_glyph;
@@ -640,6 +645,7 @@ public:
             std::string profile_label;
             std::string agents_glyph;
             std::string agents_key;
+            std::string agents_short;
         };
         RightInputs ri{
             has_text,
@@ -660,6 +666,7 @@ public:
             std::string{cfg_.profile.label},
             cfg_.agents_glyph.empty() ? std::string{"\xe2\x97\x86"} : cfg_.agents_glyph,   // ◆
             cfg_.agents_key,
+            cfg_.agents_short,
         };
 
         Element hint_element = component(
@@ -696,10 +703,21 @@ public:
                 // whole if the profile chip would not otherwise fit.
                 // Otherwise fall back to the built-in key hints at the
                 // richest density that still leaves room for the chip.
+                const auto agents_as = [&](const std::string& label, const std::string& key) -> Element {
+                    return h(
+                        text(ri.agents_glyph + " ", Style{}.with_fg(ri.agents_color)),
+                        text(label, Style{}.with_fg(ri.agents_color).with_bold()),
+                        text(key.empty() ? std::string{} : " " + key, fg_dim_(ri.muted_color)),
+                        dot()).build();
+                };
+                const int agents_least = ri.agents_short.empty()
+                    ? 0 : width_of(agents_as(ri.agents_short, {}));
+
                 std::vector<Element> left;
                 const int status_cols = width_of(status);
                 if (status_cols > 0) {
-                    if (status_cols + chip_cols <= avail)
+                    if (status_cols + agents_least + chip_cols <= avail
+                        || (agents_least + chip_cols > avail && status_cols + chip_cols <= avail))
                         left.push_back(status);
                 } else if (show_hints) {
                     for (int density = 1; density >= 0; --density) {
@@ -760,13 +778,13 @@ public:
                 const bool show_loop = ri.loop
                     && width_of(loop_seg) + chip_cols <= budget;
                 const int loop_cols = show_loop ? width_of(loop_seg) : 0;
-                Element agents_seg = h(
-                    text(ri.agents_glyph + " ", Style{}.with_fg(ri.agents_color)),
-                    text(ri.agents, Style{}.with_fg(ri.agents_color).with_bold()),
-                    text(ri.agents_key.empty() ? std::string{} : " " + ri.agents_key, fg_dim_(ri.muted_color)),
-                    dot()).build();
-                const bool show_agents = !ri.agents.empty()
-                    && loop_cols + width_of(agents_seg) + chip_cols <= budget;
+                Element agents_seg = agents_as(ri.agents, ri.agents_key);
+                const auto agents_fit = [&] {
+                    return loop_cols + width_of(agents_seg) + chip_cols <= budget;
+                };
+                if (!ri.agents_short.empty() && !agents_fit()) agents_seg = agents_as(ri.agents_short, ri.agents_key);
+                if (!ri.agents_short.empty() && !agents_fit()) agents_seg = agents_as(ri.agents_short, {});
+                const bool show_agents = !ri.agents.empty() && agents_fit();
                 const int agents_cols = show_agents ? width_of(agents_seg) : 0;
                 const bool show_queued   = ri.queued > 0
                     && loop_cols + agents_cols + width_of(queued_seg) + chip_cols <= budget;
