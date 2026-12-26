@@ -1208,7 +1208,8 @@ private:
         return v(rows).build();
     }
 
-    // Summary header for FileRead's highlight_lines: `▸ matches: 1, 42, 61`.
+    // Summary header for FileRead's highlight_lines:
+    // `▸ grep matches: lines 1, 42, 61`. "matches: 1" read as a count.
     // Truncated to 5 line numbers + "+N more" to keep it on one line.
     [[nodiscard]] Element highlight_summary_row() const {
         constexpr int kMaxNums = 5;
@@ -1216,7 +1217,8 @@ private:
                               cfg_.highlight_lines.end());
         const int total = static_cast<int>(nums.size());
 
-        std::string content = "\xe2\x96\xb8 matches: ";
+        std::string content = total == 1 ? "\xe2\x96\xb8 grep matches: line "
+                                         : "\xe2\x96\xb8 grep matches: lines ";
         const int shown = std::min(kMaxNums, total);
         for (int i = 0; i < shown; ++i) {
             if (i > 0) content += ", ";

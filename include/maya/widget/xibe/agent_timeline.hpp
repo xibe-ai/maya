@@ -146,6 +146,12 @@ struct AgentTimelineEvent {
     AgentTimelineOrigin      origin;      // empty: an ordinary call
     // Detached: where its work went, under whatever it printed first.
     std::string              departure;
+    // Filled look: no panel around the call. Its header is one plain row in
+    // the turn's flow, and anything under it (a failure's reason, an
+    // agent's calls) sits indented beneath. For a host that shows calls as
+    // a list, one line each. Set it for a call's whole life, running and
+    // settled, so the row never changes height when the call ends.
+    bool                     bare = false;
 };
 
 struct AgentTimelineStat {
@@ -418,6 +424,15 @@ private:
             if (const auto bg = well_bg(ev.status, ev.category_color)) box = std::move(box).bg(*bg);
             in.push_back((h(text("  ") | shrink(0.0f),
                             std::move(box)(std::move(well)) | grow(1.0f)) | grow(1.0f)).build());
+        }
+        if (ev.bare) {
+            // Two cells in, where a panel's border and padding would have
+            // put the status icon: bare rows and panels line up.
+            out.push_back(vstack()
+                .align_self(Align::Stretch)
+                .padding(0, 2, 0, 2)
+                .overflow(Overflow::Hidden)(std::move(in)));
+            return;
         }
         // The call's panel, tinted toward its hue.
         out.push_back(vstack()
