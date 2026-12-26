@@ -960,7 +960,7 @@ set_tests_properties(
             test_scrollback_replay test_placed test_tty_modes
             test_suspend_scrollback)
         if(NOT MAYA_TARGET_APPLE)
-            list(APPEND _maya_posix_tests test_terminal_restore)
+            list(APPEND _maya_posix_tests test_terminal_restore test_reply_drain)
         endif()
         foreach(tgt ${_maya_posix_tests})
             add_executable(${tgt} tests/${tgt}.cpp)
@@ -985,6 +985,7 @@ set_tests_properties(
         # forkpty() needs -lutil on Linux/glibc.
         if(NOT MAYA_TARGET_APPLE)
             target_link_libraries(test_terminal_restore PRIVATE util)
+            target_link_libraries(test_reply_drain PRIVATE util)
         endif()
 
         # test_host drives terminal_host against a fake device, so it needs

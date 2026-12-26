@@ -75,19 +75,35 @@ bool detect_presence() {
 // unreachable in practice. Returning "unknown" is exactly the documented
 // failure contract — no behaviour changes, one less process spawn.
 #if MAYA_OS_WINDOWS
+struct Asked {};
+Asked start_tmux(const char* /*format*/) { return {}; }
+std::string finish_tmux(Asked&) { return {}; }
+void drop_tmux(Asked&) {}
+bool asked(const Asked&) { return false; }
 std::string ask_tmux(const char* /*format*/) { return {}; }
 #else
-std::string ask_tmux(const char* format) {
+// A question put to tmux whose answer has not been read yet: start_tmux
+// spawns it, finish_tmux reads the answer. Split so the ~5 ms tmux takes can
+// overlap the caller's own startup (see prewarm()).
+struct Asked {
+    pid_t pid = -1;
+    int   fd  = -1;
+};
+bool asked(const Asked& a) { return a.pid > 0; }
+
+Asked start_tmux(const char* format) {
     // Spawn tmux directly with a pipe: popen would run `sh -c` first, a
     // second process for nothing. `format` is a literal from this file.
     int fds[2];
     if (::pipe(fds) != 0) return {};
+    // Ours alone: the read end can now outlive this call, and no other
+    // child (a git, a shell) should inherit it. dup2 in the child clears it.
+    (void)::fcntl(fds[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(fds[1], F_SETFD, FD_CLOEXEC);
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, fds[1], STDOUT_FILENO);
     posix_spawn_file_actions_addopen(&fa, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
-    posix_spawn_file_actions_addclose(&fa, fds[0]);
-    posix_spawn_file_actions_addclose(&fa, fds[1]);
     // posix_spawn's argv is char* const[] for historical reasons; it never
     // writes through it. Writable copies say so without a const_cast (which
     // the banlist rightly treats as a possible Frozen break).
@@ -98,30 +114,55 @@ std::string ask_tmux(const char* format) {
     const int rc = ::posix_spawnp(&pid, "tmux", &fa, nullptr, argv, environ);
     posix_spawn_file_actions_destroy(&fa);
     ::close(fds[1]);
+    if (rc != 0) { ::close(fds[0]); return {}; }
+    return {pid, fds[0]};
+}
+
+std::string finish_tmux(Asked& a) {
+    if (!asked(a)) return {};
     std::string out;
-    if (rc == 0) {
-        std::array<char, 512> buf{};
-        for (;;) {
-            const ssize_t n = ::read(fds[0], buf.data(), buf.size());
-            if (n > 0) { out.append(buf.data(), static_cast<std::size_t>(n)); continue; }
-            if (n < 0 && errno == EINTR) continue;
-            break;
-        }
-        int status = 0;
-        while (::waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    std::array<char, 512> buf{};
+    for (;;) {
+        const ssize_t n = ::read(a.fd, buf.data(), buf.size());
+        if (n > 0) { out.append(buf.data(), static_cast<std::size_t>(n)); continue; }
+        if (n < 0 && errno == EINTR) continue;
+        break;
     }
-    ::close(fds[0]);
+    int status = 0;
+    while (::waitpid(a.pid, &status, 0) < 0 && errno == EINTR) {}
+    ::close(a.fd);
+    a = Asked{};
     while (!out.empty() && (out.back() == '\n' || out.back() == '\r'))
         out.pop_back();
     return out;
 }
+
+// An answer nobody will read (the environment changed under a test).
+void drop_tmux(Asked& a) { (void)finish_tmux(a); }
+
+std::string ask_tmux(const char* format) {
+    Asked a = start_tmux(format);
+    return finish_tmux(a);
+}
 #endif
+
+// ONE round-trip for every answer: each ask is a tmux spawn (~5 ms), and
+// four of them in a row were ~20 ms of every launch under tmux. Fields are
+// split on a byte no answer contains (\x1f, unit separator).
+constexpr const char* kProbeFormat =
+    "#{client_termfeatures}\x1f"
+    "#{?#{==:#{allow-passthrough},on},1,#{?#{==:#{allow-passthrough},all},1,0}}\x1f"
+    "#{?#{==:#{get-clipboard},request},1,#{?#{==:#{get-clipboard},both},1,0}}\x1f"
+    "#{client_tty}/#{client_termname}\x1f"
+    "#{history_limit}";
 
 // The cache. Read from the UI thread (frame sync markers) and from xibe's
 // clipboard worker (refresh_if_client_changed), so every access to it holds
-// probe_mu(). A probe spawns tmux (~8 ms); only the first caller pays it.
+// probe_mu(). A probe spawns tmux (~5 ms); only the first caller pays it,
+// and after prewarm() it pays only what is left of that.
 std::mutex& probe_mu() { static std::mutex m; return m; }
 bool& probe_done()  { static bool d = false; return d; }
+Asked& probe_asked() { static Asked a; return a; }
 
 // Callers hold probe_mu().
 Probe& probe_locked() {
@@ -148,22 +189,16 @@ Probe& probe_locked() {
                 // change, re-probing on every call.
                 p.client_id   = env_str("MAYA_TMUX_CLIENT");
                 p.history_limit = std::atoi(env_str("MAYA_TMUX_HISTORY_LIMIT").c_str());
+                drop_tmux(probe_asked());
                 return p;
             }
             // Only meaningful when a server is actually reachable: the
             // ssh-local topology ($TERM says tmux, but the server lives
             // on the OTHER host) yields empty answers, which correctly
             // degrade to "no features, no passthrough".
-            // ONE round-trip for every answer: each ask_tmux is a sh + tmux
-            // spawn (~5 ms), and four of them in a row were ~20 ms of every
-            // launch under tmux. Fields are split on a byte no answer
-            // contains (\x1f, unit separator).
-            const std::string all = ask_tmux(
-                "#{client_termfeatures}\x1f"
-                "#{?#{==:#{allow-passthrough},on},1,#{?#{==:#{allow-passthrough},all},1,0}}\x1f"
-                "#{?#{==:#{get-clipboard},request},1,#{?#{==:#{get-clipboard},both},1,0}}\x1f"
-                "#{client_tty}/#{client_termname}\x1f"
-                "#{history_limit}");
+            // Already asked by prewarm(): read that answer. Else ask now.
+            const std::string all = asked(probe_asked()) ? finish_tmux(probe_asked())
+                                                         : ask_tmux(kProbeFormat);
             std::array<std::string, 5> f{};
             std::size_t at = 0;
             for (std::size_t i = 0; i < f.size(); ++i) {
@@ -304,6 +339,14 @@ bool sync_available() noexcept { return !sync_pair().begin.empty(); }
 void reset_cache_for_test() noexcept {
     std::lock_guard lk(probe_mu());
     probe_done() = false;
+    drop_tmux(probe_asked());
+}
+
+void prewarm() noexcept {
+    std::lock_guard lk(probe_mu());
+    if (probe_done() || asked(probe_asked()) || !detect_presence()) return;
+    if (const char* fake = std::getenv("MAYA_TMUX_FAKE"); fake && *fake) return;
+    try { probe_asked() = start_tmux(kProbeFormat); } catch (...) {}
 }
 
 bool refresh_if_client_changed() noexcept {
@@ -318,6 +361,7 @@ bool refresh_if_client_changed() noexcept {
     if (now.empty() || now == cached) return false;
     std::lock_guard lk(probe_mu());
     probe_done() = false;
+    drop_tmux(probe_asked());   // an answer about the old client
     (void)probe_locked();   // re-probe under the new client
     return true;
 }

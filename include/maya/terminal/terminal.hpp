@@ -12,6 +12,7 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -183,6 +184,11 @@ inline void emergency_signal_handler(int sig) noexcept {
         _exit(128 + sig);   // belt and braces if the default is ignored
     }
 
+    // The prior handler may RETURN (a host that turns SIGTERM or SIGHUP into
+    // a clean quit), and then so do we, into whatever this signal interrupted.
+    // That code must find errno as it left it: the writes above set it, and
+    // an interrupted call that then reads errno sees our failure, not its own.
+    const int saved_errno = errno;
     emergency_emit();                       // restore tty (async-signal-safe-ish)
     auto& s = emergency_state();
     // Restore the prior disposition and re-raise, so a host's handler (crash
@@ -192,6 +198,7 @@ inline void emergency_signal_handler(int sig) noexcept {
     else
         (void)std::signal(sig, SIG_DFL);
     (void)::raise(sig);
+    errno = saved_errno;
 }
 #endif
 

@@ -57,34 +57,68 @@ void Device::write_inline_bytes_(const std::string& buf) noexcept {
 }
 
 void Device::drain_pending_replies() noexcept {
-    if (input_handle_ == platform::invalid_handle) return;
+    if (input_handle_ == platform::invalid_handle || replies_drained_) return;
+    replies_drained_ = true;
 
-    // Two bounds, both necessary. The byte cap stops a terminal that is
-    // genuinely streaming (a paste in flight, a mouse drag) from holding up
-    // exit; the time cap stops us waiting on one that will never answer.
-    //
-    // 8ms is chosen to cover a local tty's round trip (microseconds) and a
-    // reasonable ssh hop, while staying far below the threshold where a human
-    // notices a command didn't exit instantly.
-    constexpr int   kBudgetMs  = 8;
+    // The byte cap stops a terminal that is genuinely streaming (a paste in
+    // flight, a mouse drag) from holding up exit; the time cap stops us
+    // waiting on one that will never answer.
     constexpr std::size_t kMaxBytes = 4096;
-
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::milliseconds{kBudgetMs};
     char sink[256];
     std::size_t drained = 0;
 
+    // How long to read, and what ends it early. A fixed wait is wrong both
+    // ways: on a local tty the answers are here in microseconds and the rest
+    // of the wait is exit latency (it was 8 ms, taken twice); over ssh the
+    // round trip is often longer than any wait worth making, and the answer
+    // lands on the shell. So ask one more question whose answer is unlike
+    // the others and comes after them, and read until it arrives. Only for a
+    // terminal that answered the same question at startup.
+    const bool fence = answers_queries_ && output_handle_ != platform::invalid_handle
+                    && platform::io_write_all(output_handle_, "\x1b[c").has_value();
+    // Fenced: as long as create() gave the same answer. Not: the old budget.
+    const auto deadline = std::chrono::steady_clock::now()
+                        + std::chrono::milliseconds{fence ? 150 : 8};
+
+    // The DA1 reply is `CSI ? Ps ; ... c`, matched across reads. No other
+    // report has that shape: a mode report ends `$y`, a colour-scheme report
+    // ends `n`, a key or mouse report has no `?`.
+    enum class At { Text, Esc, Csi, Params } at = At::Text;
+    const auto fenced = [&](std::string_view bytes) noexcept {
+        for (const char ch : bytes) {
+            switch (at) {
+                case At::Text:   break;
+                case At::Esc:    at = ch == '[' ? At::Csi : At::Text; break;
+                case At::Csi:    at = ch == '?' ? At::Params : At::Text; break;
+                case At::Params:
+                    if (ch == 'c') return true;
+                    if (ch != ';' && (ch < '0' || ch > '9')) at = At::Text;
+                    break;
+            }
+            if (at == At::Text && ch == '\x1b') at = At::Esc;
+        }
+        return false;
+    };
+
+    int misses = 0;
     while (drained < kMaxBytes) {
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) break;
-        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
-                              deadline - now).count();
-        if (!platform::io_poll_readable(input_handle_, static_cast<int>(left))) break;
+        // Rounded up: a wait of 0 would turn the last millisecond into a spin.
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
+        if (!platform::io_poll_readable(input_handle_, static_cast<int>(left))) {
+            // Timed out (the deadline check above ends it) or interrupted.
+            // Only a fenced wait has a reason to go on, and only a few
+            // times: a broken fd answers at once, every time.
+            if (fence && ++misses < 4) continue;
+            break;
+        }
 
         const auto r = platform::io_read(input_handle_, sink, sizeof sink);
         if (!r) break;              // fd error: nothing more to drain
         if (*r == 0) break;         // EOF or EAGAIN
         drained += *r;
+        if (fence && fenced(std::string_view{sink, *r})) break;
     }
 }
 
@@ -143,10 +177,9 @@ auto Device::cleanup() -> Status {
     // `^[[0n` sitting in it. Same for a late Cursor-Position Report from the
     // inline mouse anchor.
     //
-    // The app asked the questions, so the app owes the answers a reader. This
-    // is bounded and best-effort: drain for a few milliseconds, discard
-    // everything, and never block — a terminal that says nothing is the common
-    // case and must cost nothing.
+    // The app asked the questions, so the app owes the answers a reader:
+    // read until the terminal has answered everything (a fence, one round
+    // trip), or for a few milliseconds if it has never answered anything.
     drain_pending_replies();
     // Both terminal states (Terminal<AltScreen>, Terminal<Inline>) reverse
     // their own opt-ins in their destructors, so the rest of cleanup is
@@ -192,7 +225,7 @@ Device::~Device() {
         title_pushed_ = false;
     }
     // Same reason as cleanup(): a reply we asked for must not land on the
-    // user's shell prompt. Idempotent — draining an empty fd is a no-op.
+    // user's shell prompt. A no-op after cleanup(), which already drained.
     drain_pending_replies();
 }
 
@@ -230,6 +263,8 @@ Device::Device(Device&& o) noexcept
     title_pushed_  = std::exchange(o.title_pushed_, false);
     kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
     colors_live_   = std::exchange(o.colors_live_, false);
+    answers_queries_ = o.answers_queries_;
+    replies_drained_ = o.replies_drained_;
 }
 
 Device& Device::operator=(Device&& o) noexcept {
@@ -266,6 +301,8 @@ Device& Device::operator=(Device&& o) noexcept {
         title_pushed_      = std::exchange(o.title_pushed_, false);
         kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
         colors_live_       = std::exchange(o.colors_live_, false);
+        answers_queries_   = o.answers_queries_;
+        replies_drained_   = o.replies_drained_;
     }
     return *this;
 }

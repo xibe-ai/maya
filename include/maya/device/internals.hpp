@@ -729,8 +729,13 @@ public:
     /// reader of the tty gets it — and the user sees a literal `^[[0n` in
     /// their prompt. We asked, so we read.
     ///
-    /// Bounded and best-effort: a few milliseconds, everything discarded,
-    /// never blocking. A terminal with nothing to say costs one poll().
+    /// Fenced when the terminal is known to answer (it answered create()'s
+    /// DA1): one more DA1 goes out and input is read until its reply, which
+    /// the terminal sends after everything asked before it. That takes one
+    /// round trip, whatever the link: microseconds on a local tty, the RTT
+    /// over ssh. A terminal that has not answered gets the old fixed wait.
+    /// Runs once per batch of queries: a second call with nothing asked in
+    /// between returns at once.
     void drain_pending_replies() noexcept;
 
     // Emit the inline frame's owed restore bytes (cursor back to the
@@ -1039,6 +1044,11 @@ private:
     // (colour-scheme reports) turned on: exit turns it back off, and the
     // screen asks again on a report or a focus-in (terminal_colors.hpp).
     bool          colors_live_        = false;
+    // True once the terminal answered create()'s DA1: it answers queries, so
+    // drain_pending_replies() can fence instead of waiting out a fixed time.
+    bool          answers_queries_    = false;
+    // True after a drain until something is asked again (emit_host_sequence).
+    bool          replies_drained_    = false;
 
 public:
     /// The terminal's input handle. The host (<maya/host/run.hpp>) watches it with

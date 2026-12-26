@@ -102,6 +102,7 @@ void Device::write_clipboard(std::string_view text) {
 }
 
 void Device::query_clipboard(ClipboardDialect dialect) {
+    replies_drained_ = false;   // a query: exit reads its answer
     // Clipboard read query. Two dialects:
     //   • OSC 5522 (kitty) — multi-format: the reply can carry IMAGE
     //     bytes, which OSC 52 read replies never do. kitty is the only
@@ -162,6 +163,7 @@ void Device::emit_host_sequence(std::string_view sequence) {
     // them, and the frame diff never accounts for or re-emits them. The
     // caller guarantees cursor-neutrality (the emit_host_sequence effect's contract), so
     // no coherence-state change is needed here.
+    replies_drained_ = false;   // it may be a query: exit reads its answer
     (void)writer_->write_or_buffer(sequence);
 }
 

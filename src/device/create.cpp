@@ -401,6 +401,7 @@ auto Device::create(Options cfg) -> Result<Device> {
             }
         }
         if (fenced) {   // a reply split across reads before the fence
+            rt.answers_queries_ = true;
             if (want_cpr && row == 0) row = take_cpr(resp);
             if (want_5522 && ps < 0)  ps = take_rpm(resp);
             take_colors();

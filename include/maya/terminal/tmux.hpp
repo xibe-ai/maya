@@ -158,6 +158,14 @@ bool refresh_if_client_changed() noexcept;
 // changes on every detach/reattach.
 [[nodiscard]] int client_pid() noexcept;
 
+// Put the probe's question to tmux NOW and return without waiting for the
+// answer; the first accessor above then reads it instead of asking. tmux
+// takes ~5 ms to answer, and a program that calls this first thing spends
+// that time on its own startup (reading its config) rather than waiting.
+// No thread: the tmux process is the concurrency. A no-op outside tmux, once
+// the probe has run, and on Windows. An answer nobody reads costs nothing.
+void prewarm() noexcept;
+
 // ── Testing seam ──────────────────────────────────────────────────
 // Reset the memoised probe results so a test can re-evaluate after
 // changing the environment. Not for production use.
