@@ -5,6 +5,7 @@ namespace maya::detail {
 
 auto Device::render(const Element& root) -> Status {
     io_log("render");
+    empty_last_render_ = false;
 
     const int prev_known_w = size_.width.raw();
     if (prev_known_w <= 0) return ok();

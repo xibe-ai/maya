@@ -68,6 +68,38 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
     }
 
     Status write_status = ok();
+    // The cell that asked for the hardware cursor (Style::caret_anchor), in
+    // the canvas just painted. Top-down: an editor's caret is one cell.
+    const auto find_caret = [&]() -> std::optional<FsCaret> {
+        if (!pool_.has_caret_anchor()) return std::nullopt;
+        const int W = canvas_.width(), H = canvas_.height();
+        const std::uint64_t* cells = canvas_.cells();
+        for (int y = 0; y < H; ++y) {
+            const std::uint64_t* row = cells + static_cast<std::size_t>(y) * static_cast<std::size_t>(W);
+            for (int x = 0; x < W; ++x) {
+                const auto sid = static_cast<std::uint16_t>((row[x] >> 32) & 0xFFFF);
+                if (sid != 0 && pool_.is_caret_anchor(sid)) return FsCaret{x, y, pool_.get(sid).caret_shape};
+            }
+        }
+        return std::nullopt;
+    };
+    // Move the cursor there and show it (the frame opened by hiding it). In
+    // the synchronized block: a terminal that repaints from a snapshot at
+    // its end never shows a ?25h that trails it.
+    const auto show_caret = [&](const FsCaret& c) {
+        out_ += "\x1b[";
+        out_ += std::to_string(c.y + 1);
+        out_ += ';';
+        out_ += std::to_string(c.x + 1);
+        out_ += 'H';
+        if (c.shape != fs_caret_shape_wire_) {
+            out_ += "\x1b[";
+            out_ += std::to_string(static_cast<int>(c.shape));
+            out_ += " q";
+            fs_caret_shape_wire_ = c.shape;
+        }
+        out_ += ansi::show_cursor;
+    };
     fs_coherence_ = std::visit(overload{
         // Synced → Synced (success) or Synced → Divergent (write fail).
         [&](coherent::FullscreenSynced& s) -> coherent::FullscreenState {
@@ -76,7 +108,20 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
                 .clear()
                 .paint(root, layout_nodes_)
                 .open_frame(emit_sync_wrapper_);
-            std::move(opened).write_diff(s.front).close_frame(emit_sync_wrapper_);
+            const std::size_t opened_at = out_.size();
+            const auto caret = find_caret();
+            auto diffed = std::move(opened).write_diff(s.front);
+            if (out_.size() == opened_at && caret == fs_caret_) {
+                // No cell differs from what the terminal shows: the frame is
+                // not sent. (Its wrapper alone was 30 bytes and a wake of the
+                // terminal at every tick of an idle program.)
+                out_.clear();
+                empty_last_render_ = true;
+                canvas_.reset_damage();
+                return coherent::FullscreenSynced{std::move(s.front)};
+            }
+            if (caret) show_caret(*caret);
+            std::move(diffed).close_frame(emit_sync_wrapper_);
             // write_or_buffer: ships what fits, stashes the rest in
             // residue. The residue is drained at the top of the next
             // render (above); until then `has_residue()` keeps the
@@ -86,8 +131,10 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
             if (auto wr = writer_->write_or_buffer(out_); !wr) {
                 writer_->discard_residue();
                 write_status = wr;
+                fs_caret_.reset();
                 return coherent::Divergent{};       // drop the stale front
             }
+            fs_caret_ = caret;
             // Front ↔ back swap.  The just-composed canvas content is
             // now the canonical front (the bytes are either on the
             // wire or safely in residue, which drains before next
@@ -110,12 +157,16 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
             // trailing content.
             out_ += "\x1b[H";
             serialize(canvas_, pool_, out_);
+            const auto caret = find_caret();
+            if (caret) show_caret(*caret);
             std::move(opened).close_frame(emit_sync_wrapper_);
             if (auto wr = writer_->write_or_buffer(out_); !wr) {
                 writer_->discard_residue();
                 write_status = wr;
+                fs_caret_.reset();
                 return coherent::Divergent{};
             }
+            fs_caret_ = caret;
             // canvas_ now mirrors what's on the terminal (or will, once
             // residue drains) — promote it to the new front. Allocate
             // a fresh back of matching size for the next paint cycle.

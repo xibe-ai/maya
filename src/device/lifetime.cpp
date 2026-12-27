@@ -172,6 +172,11 @@ Device::~Device() {
     // the cursor must return to the resting row before the Terminal
     // dtor's \r\n. Idempotent (finalize on Sealed emits nothing).
     finalize_inline_frame();
+    // The cursor's shape is the terminal's, for whatever runs next.
+    if (fs_caret_shape_wire_ != 0 && output_handle_ != platform::invalid_handle) {
+        (void)platform::io_write_all(output_handle_, "\x1b[0 q");
+        fs_caret_shape_wire_ = 0;
+    }
     if (mouse_enabled_ && output_handle_ != platform::invalid_handle) {
         static constexpr std::string_view kMouseOff =
             "\x1b[?1007l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
@@ -226,6 +231,8 @@ Device::Device(Device&& o) noexcept
     , startup_events_(std::move(o.startup_events_))
 {
     mouse_enabled_ = std::exchange(o.mouse_enabled_, false);
+    fs_caret_ = std::exchange(o.fs_caret_, std::nullopt);
+    fs_caret_shape_wire_ = std::exchange(o.fs_caret_shape_wire_, std::uint8_t{0});
     hover_motion_  = std::exchange(o.hover_motion_, false);
     title_pushed_  = std::exchange(o.title_pushed_, false);
     kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);

@@ -362,6 +362,7 @@ private:
         // them). A frame the hash gate or the coalescer skipped has nothing
         // to acknowledge.
         if (rt_->has_deferred_frame()) return;
+        if (rt_->last_render_was_empty()) return;
         rt_->emit_host_sequence("\x1b[5n");
         if (in_flight_ == 0) oldest_sent_ = clock::now();
         ++in_flight_;

@@ -410,7 +410,7 @@ private:
     // Rebuilt with sgr_cache_ on retheme, because it bakes the theme in.
     struct Look {
         std::optional<LitColor> fg, bg;
-        std::uint8_t attrs = 0;   // bold italic underline inverse strike conceal
+        std::uint8_t attrs = 0;   // bold italic underline inverse strike; the underline's kind above them
         bool operator==(const Look&) const = default;
     };
     std::vector<Look>        looks_;

@@ -9,6 +9,7 @@
 
 #include "maya/device/environment.hpp"
 #include "maya/style/theme.hpp"
+#include "maya/terminal/ansi.hpp"
 
 #include <mutex>
 #include <string>
@@ -525,9 +526,17 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
         if (to.italic) *p++ = '3';
         else          { *p++ = '2'; *p++ = '3'; }
     }
-    if (from.underline != to.underline) {
+    // (4:3 is a curly line; a plain 4 after it is a plain line again)
+    const auto drawn_kind = [](const Style& s) -> std::uint8_t {
+        return s.underline && s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline()
+                   ? s.underline_kind : std::uint8_t{0};
+    };
+    if (from.underline != to.underline || drawn_kind(from) != drawn_kind(to)) {
         sep();
-        if (to.underline) *p++ = '4';
+        if (to.underline) {
+            *p++ = '4';
+            if (const auto k = drawn_kind(to)) { *p++ = ':'; *p++ = static_cast<char>('0' + k); }
+        }
         else             { *p++ = '2'; *p++ = '4'; }
     }
     if (from.inverse != to.inverse) {
@@ -616,6 +625,8 @@ StylePool::Look StylePool::look_of(const Style& s) noexcept {
     l.attrs = static_cast<std::uint8_t>(
           (s.bold ? 1 : 0) | (s.italic ? 2 : 0) | (s.underline ? 4 : 0)
         | (s.inverse ? 8 : 0) | (s.strikethrough ? 16 : 0));
+    if (s.underline && s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline())
+        l.attrs = static_cast<std::uint8_t>(l.attrs | (s.underline_kind << 5));
     if (level <= 0) return l;                 // monochrome: colours never reach the wire
     if (auto f = styled_fg(s, th, level)) l.fg = f->degrade(level);
     if (s.bg.has_value()) {
@@ -639,7 +650,12 @@ std::string StylePool::build_sgr(const Style& s) {
     // readability floor, and SGR 2 only for a palette ink that can't be
     // measured, as the colour's own faint.
     if (s.italic)        { *p++ = ';'; *p++ = '3'; }
-    if (s.underline)     { *p++ = ';'; *p++ = '4'; }
+    if (s.underline) {
+        *p++ = ';'; *p++ = '4';
+        if (s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline()) {
+            *p++ = ':'; *p++ = static_cast<char>('0' + s.underline_kind);
+        }
+    }
     if (s.inverse)       { *p++ = ';'; *p++ = '7'; }
     if (s.strikethrough) { *p++ = ';'; *p++ = '9'; }
 
@@ -709,6 +725,7 @@ std::size_t StylePool::hash_style(const Style& s) noexcept {
     if (s.conceal)       flags |= (1 << 6);
     if (s.caret_anchor)  flags |= (1 << 7);
     mix(flags);
+    if (s.underline && s.underline_kind) mix(0x4C00u | s.underline_kind);
     if (s.caret_shape) mix(0xCA00u | s.caret_shape);
     if (s.link) mix(0x11C0000u | s.link);
 
