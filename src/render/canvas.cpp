@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "maya/device/environment.hpp"
+#include "maya/style/terminal_depth.hpp"
 #include "maya/style/theme.hpp"
 
 #include <mutex>
@@ -132,6 +133,11 @@ int detect_color_level() noexcept {
     const bool tty = env::is_tty();
     if (!tty) return 3;
 
+    // The terminal was asked and said it draws 24-bit colour
+    // (terminal_depth.hpp): COLORTERM does not cross ssh, its answer does.
+    // It is asked only where the environment below was left to guess.
+    if (theme::terminal_truecolor()) return 3;
+
     // Pass the REAL answer, not a hardcoded true.
     //
     // This used to say `/*tty=*/true` unconditionally, which was harmless
@@ -150,9 +156,16 @@ int detect_color_level() noexcept {
     return 3;
 }
 
+// Detected once, and once more when the terminal's answer comes in.
 int active_color_level() noexcept {
-    static const int level = detect_color_level();
-    return level;
+    static std::atomic<int> cached{-1};   // level * 2 + (the terminal said 24-bit)
+    const int told = theme::terminal_truecolor() ? 1 : 0;
+    int v = cached.load(std::memory_order_relaxed);
+    if (v < 0 || (v & 1) != told) {
+        v = detect_color_level() * 2 + told;
+        cached.store(v, std::memory_order_relaxed);
+    }
+    return v >> 1;
 }
 
 } // namespace

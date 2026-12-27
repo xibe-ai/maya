@@ -1044,6 +1044,10 @@ private:
     // (colour-scheme reports) turned on: exit turns it back off, and the
     // screen asks again on a report or a focus-in (terminal_colors.hpp).
     bool          colors_live_        = false;
+    // True while the terminal was asked whether it draws 24-bit colour and
+    // hasn't said so (terminal_depth.hpp): if its answer comes in late,
+    // read_events() starts following its colours then.
+    bool          depth_pending_      = false;
     // True once the terminal answered create()'s DA1: it answers queries, so
     // drain_pending_replies() can fence instead of waiting out a fixed time.
     bool          answers_queries_    = false;

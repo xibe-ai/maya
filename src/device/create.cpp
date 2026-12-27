@@ -5,7 +5,9 @@
 #include <cctype>
 #include <optional>
 
+#include "maya/device/environment.hpp"   // is_tty
 #include "maya/render/canvas.hpp"   // terminal_color_level
+#include "maya/style/terminal_depth.hpp"   // terminal_depth_query
 #include "maya/style/theme.hpp"     // set_terminal_colors
 
 #if MAYA_OS_WINDOWS
@@ -264,13 +266,33 @@ auto Device::create(Options cfg) -> Result<Device> {
     // Native colours can then be measured, which is what tinted bands and
     // panels need. Truecolor only: on a 256/16-colour terminal a mixed tint
     // would be crushed to the nearest palette entry and look worse.
-    const bool want_colors = terminal_color_level() >= 3;
+    //
+    // A terminal whose environment claims no 24-bit colour is asked whether
+    // it draws it (terminal_depth.hpp: COLORTERM does not cross ssh), in the
+    // same write and ahead of the colours, so its answer is in before theirs:
+    // the colours are kept only if it said yes.
+    const bool ask_depth = [] {
+        if (terminal_color_level() >= 3 || !env::is_tty()) return false;
+        const auto tier = theme::detect_tier(true);
+        if (tier != theme::ColorTier::Ansi256 && tier != theme::ColorTier::Ansi16) return false;
+        // Not past an override, and not the Linux console: its older
+        // kernels print a DCS they don't know.
+        const char* forced = std::getenv("MAYA_COLOR");
+        if (forced && *forced && std::string_view{forced} != "auto") return false;
+        const char* term = std::getenv("TERM");
+        return !(term && std::string_view{term}.starts_with("linux"));
+    }();
+    const bool want_colors = terminal_color_level() >= 3 || ask_depth;
     if (want_cpr || want_5522 || want_colors) {
         std::string ask;
         if (want_cpr)  ask += "\x1b[6n";
         if (want_5522) ask += "\x1b[?5522$p";
-        if (want_colors) {
-            ask += theme::terminal_colors_query();
+        if (ask_depth) {
+            ask += theme::terminal_depth_query;
+            theme::set_terminal_depth_asked();
+        }
+        if (want_colors) ask += theme::terminal_colors_query();
+        if (want_colors && !ask_depth) {
             // And keep them current: DEC mode 2031 has the terminal report
             // (CSI ? 997 ; Ps n) when its colour scheme changes, and the
             // screen asks again then. Unknown modes are ignored.
@@ -299,9 +321,9 @@ auto Device::create(Options cfg) -> Result<Device> {
             }
             return 0;
         };
-        // `CSI ? 5522 ; Ps $ y` → Ps (erased), -1 if absent.
-        auto take_rpm = [](std::string& buf) -> int {
-            const std::string_view pre = "\x1b[?5522;";
+        // `CSI ? mode ; Ps $ y` → Ps (erased), -1 if absent.
+        auto take_rpm = [](std::string& buf, int mode = 5522) -> int {
+            const std::string pre = "\x1b[?" + std::to_string(mode) + ";";
             auto i = buf.find(pre);
             if (i == std::string::npos) return -1;
             std::size_t j = i + pre.size();
@@ -386,12 +408,25 @@ auto Device::create(Options cfg) -> Result<Device> {
                 if (!term_pal[k]) term_pal[k] = take_osc_color(resp, 4, k);
         };
         bool fenced = false;
+        // The depth answers: `DCS 1 $ r ... m ST` with the 24-bit pen in it,
+        // or mode 2026 known (each erased once whole).
+        bool deep = false;
+        auto take_depth = [&] {
+            if (!ask_depth) return;
+            if (const auto i = resp.find("\x1bP"); i != std::string::npos)
+                if (const auto j = resp.find("\x1b\\", i + 2); j != std::string::npos) {
+                    deep |= theme::says_truecolor(std::string_view{resp}.substr(i + 2, j - i - 2));
+                    resp.erase(i, j + 2 - i);
+                }
+            if (const int v = take_rpm(resp, 2026); v >= 1 && v <= 3) deep = true;
+        };
         while (std::chrono::steady_clock::now() < deadline) {
             auto data = read_raw();
             if (!data.empty()) {
                 resp += data;
                 if (want_cpr && row == 0) row = take_cpr(resp);
                 if (want_5522 && ps < 0)  ps = take_rpm(resp);
+                take_depth();
                 take_colors();
                 // DA1 is answered last: once it's here, so is the rest.
                 if (take_da1(resp)) { fenced = true; break; }
@@ -404,10 +439,25 @@ auto Device::create(Options cfg) -> Result<Device> {
             rt.answers_queries_ = true;
             if (want_cpr && row == 0) row = take_cpr(resp);
             if (want_5522 && ps < 0)  ps = take_rpm(resp);
+            take_depth();
             take_colors();
         }
+        if (deep) theme::set_terminal_truecolor();
+        // Asked and not (yet) answered: an answer that comes in late is taken
+        // by the parser, and read_events() follows the colours from then.
+        rt.depth_pending_ = ask_depth && !deep;
+        if (ask_depth && deep && output_h != platform::invalid_handle) {
+            (void)platform::io_write_all(output_h, "\x1b[?2031h");
+            rt.colors_live_ = true;
+        }
+        // A terminal that didn't say 24-bit keeps its colours unmeasured.
+        if (rt.depth_pending_) {
+            term_fg.reset();
+            term_bg.reset();
+            for (auto& c : term_pal) c.reset();
+        }
 #if MAYA_OS_WINDOWS
-        if (want_colors && !(term_fg && term_bg)) console_colors(term_fg, term_bg, term_pal);
+        if (want_colors && !rt.depth_pending_ && !(term_fg && term_bg)) console_colors(term_fg, term_bg, term_pal);
 #endif
         if (term_fg && term_bg) theme::set_terminal_colors(*term_fg, *term_bg);
         for (int k = 0; k < 16; ++k)

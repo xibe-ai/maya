@@ -1,5 +1,6 @@
 // src/device/input.cpp — resize and input: size, bytes -> events.
 #include "internal.hpp"
+#include "maya/style/terminal_depth.hpp"
 
 namespace maya::detail {
 
@@ -142,6 +143,16 @@ auto Device::read_events() -> Result<std::vector<Event>> {
                 if (parser_.has_pending()) std::fputs("            (partial sequence held)\n", lf);
                 std::fflush(lf);
             }
+        }
+    }
+    // The terminal said it draws 24-bit colour after create() stopped waiting
+    // (a slow ssh hop; the parser took the answer, and its colours after
+    // it): follow them from here on, as create() would have.
+    if (depth_pending_ && theme::terminal_truecolor()) {
+        depth_pending_ = false;
+        if (!colors_live_ && output_handle_ != platform::invalid_handle) {
+            emit_host_sequence("\x1b[?2031h");
+            colors_live_ = true;
         }
     }
     dedup_clipboard_pastes(result);

@@ -1,5 +1,6 @@
 #include "maya/terminal/input.hpp"
 #include "maya/style/terminal_colors.hpp"
+#include "maya/style/terminal_depth.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -202,6 +203,16 @@ auto InputParser::feed(std::string_view bytes) -> std::vector<Event> {
             } else if (ch == ']') {
                 state_ = State::Osc;
                 pending_alt_ = false;   // OSC replies aren't keyboard input
+            } else if (ch == 'P' && i + 1 < bytes.size()
+                       && (bytes[i + 1] == '>' || bytes[i + 1] == '!'
+                           || (bytes[i + 1] >= '0' && bytes[i + 1] <= '9'))) {
+                // A DCS reply (DECRQSS `DCS 1 $ r ... ST`, XTVERSION
+                // `DCS > | ... ST`): the terminal talking. Read to its ST
+                // as an OSC is, and never typed. Alt+Shift+P is ESC P too,
+                // but no key sends one of those bytes behind it in the same
+                // read.
+                state_ = State::Osc;
+                pending_alt_ = false;
             } else {
                 // Alt + key (emit_alt_key already sets alt; a latched
                 // double-ESC collapses into the same event)
@@ -315,8 +326,9 @@ auto InputParser::feed(std::string_view bytes) -> std::vector<Event> {
                     break;
                 }
             }
-            // OSC is terminated by BEL (0x07) or ST (ESC \)
-            if (ch == 0x07) {
+            // OSC is terminated by BEL (0x07) or ST (ESC \); a DCS reply
+            // (buf_ starts ESC P) by ST alone
+            if (ch == 0x07 && buf_[1] == ']') {
                 parse_osc(events);
                 state_ = State::Ground;
             } else if (buf_.size() >= 2
@@ -726,6 +738,9 @@ void InputParser::parse_csi(std::vector<Event>& events) {
         // 2031, which the device turns on). Counted; the screen asks for
         // the new colours.
         if (final_byte == 'n' && params_str.substr(0, 5) == "?997;") ++scheme_reports_;
+        // `CSI ? 2026 ; Ps $ y`: it has synchronized output, so it draws
+        // 24-bit colour (terminal_depth.hpp; counted only if it was asked).
+        if (theme::says_synchronized(seq)) theme::set_terminal_truecolor();
         buf_.clear();
         return;
     }
@@ -1045,6 +1060,15 @@ void InputParser::parse_osc([[maybe_unused]] std::vector<Event>& events) {
     // trailing terminator (BEL, or ESC \). Strip both ends to the OSC
     // body "<Ps>;<Pt>".
     std::string_view body{buf_};
+    if (body.size() >= 2 && body[0] == '\x1b' && body[1] == 'P') {
+        // A DCS reply, read here by the same state. The one that says
+        // something to us: the pen read back with a 24-bit colour in it
+        // (terminal_depth.hpp). Any other is dropped: silence, not typing.
+        body.remove_prefix(2);
+        if (body.ends_with("\x1b\\")) body.remove_suffix(2);
+        if (theme::says_truecolor(body)) theme::set_terminal_truecolor();
+        return;
+    }
     if (body.size() >= 2 && body[0] == '\x1b' && body[1] == ']')
         body.remove_prefix(2);
     if (!body.empty() && body.back() == '\x07') {
@@ -1066,7 +1090,13 @@ void InputParser::parse_osc([[maybe_unused]] std::vector<Event>& events) {
 
     // OSC 10 / 11 / 4: the terminal's colours, in reply to the device's
     // question (startup, a scheme report, a focus-in). Taken whenever they
-    // arrive, so one that missed the startup window still counts.
+    // arrive, so one that missed the startup window still counts. Except
+    // from a terminal that was asked whether it draws 24-bit colour and
+    // hasn't said so (its answer comes first): its colours stay unmeasured,
+    // as a tint mixed from them would be crushed to its palette.
+    if (theme::terminal_depth() == theme::DepthAnswer::Asked
+        && (body.starts_with("10;") || body.starts_with("11;") || body.starts_with("4;")))
+        return;
     if (theme::take_color_reply(body)) return;
 
     // OSC 52 — clipboard. A READ response looks like

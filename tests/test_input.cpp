@@ -1,5 +1,6 @@
 // Tests for the input parser FSM: key events, mouse, UTF-8, modifiers
 #include <maya/maya.hpp>
+#include <maya/style/terminal_depth.hpp>
 // NDEBUG guard: CMake builds tests in Release (-O3 -DNDEBUG), which strips
 // assert(). Undefine it here so this file's runtime asserts actually fire.
 #undef NDEBUG
@@ -1059,6 +1060,64 @@ TEST_CASE("input escape key racing a frame ack") {
         const auto& k = get_key(events[0]);
         assert(*std::get_if<SpecialKey>(&k.key) == SpecialKey::Up && k.mods.alt);
     }
+    std::println("PASS\n");
+}
+
+TEST_CASE("input the terminal's colour depth answers are taken, never typed") {
+    theme::clear_terminal_colors();
+    theme::clear_terminal_depth();
+    // however a terminal spells the pen it read back
+    assert(theme::says_truecolor("1$r0;48:2::1:2:3m"));      // xterm, foot
+    assert(theme::says_truecolor("1$r48:2:1:2:3m"));         // kitty
+    assert(theme::says_truecolor("1$r0;1;48;2;1;2;3;4m"));
+    assert(theme::says_truecolor("1$r48;48;2;1;2;3m"));
+    assert(!theme::says_truecolor("1$r0m"));                 // it knows the question, and kept no such colour (xterm.js)
+    assert(!theme::says_truecolor("1$r0;48;5;16m"));         // ...or kept the nearest of its 256
+    assert(!theme::says_truecolor("1$r0;48;2;1;2;30m"));
+    assert(!theme::says_truecolor("1$r0;148;2;1;2;3m"));
+    assert(!theme::says_truecolor("1$r0;48;2;1;2m"));
+    assert(!theme::says_truecolor("0$r"));
+    assert(!theme::says_truecolor(""));
+    assert(theme::says_synchronized("?2026;1$y") && theme::says_synchronized("?2026;2$y"));
+    assert(!theme::says_synchronized("?2026;0$y") && !theme::says_synchronized("?2026;4$y"));
+    assert(!theme::says_synchronized("?5522;2$y"));
+
+    // Nobody asked: an answer changes nothing, and still isn't typed.
+    InputParser p;
+    auto ev = p.feed("\x1bP1$r0;48:2::1:2:3m\x1b\\\x1b[?2026;2$y");
+    assert(ev.empty() && !theme::terminal_truecolor());
+
+    // Asked, and it kept the nearest of its 256: a 256-colour terminal's
+    // colours stay unmeasured.
+    theme::set_terminal_depth_asked();
+    const auto gen = theme::terminal_colors().generation;
+    ev = p.feed("\x1bP1$r0;48;5;16m\x1b\\\x1b[?2026;0$y"
+                "\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b]10;rgb:cd/d6/f4\x07\x1b]4;2;#a6e3a1\x1b\\");
+    assert(ev.empty() && !theme::terminal_truecolor());
+    assert(!theme::terminal_answered() && theme::terminal_colors().generation == gen);
+
+    // It read the 24-bit pen back (late, and split across reads): counted,
+    // and what it says of its colours after that is kept.
+    ev = p.feed("\x1bP1$r0;48:2");
+    assert(ev.empty() && p.has_pending());
+    ev = p.feed("::1:2:3m\x1b\\\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b]10;rgb:cd/d6/f4\x07");
+    assert(ev.empty() && !p.has_pending() && theme::terminal_truecolor());
+    assert(theme::terminal_colors().generation != gen && theme::terminal_colors().have_fgbg);
+
+    // ...or it has synchronized output, and its DECRQSS answer is a constant.
+    theme::clear_terminal_depth();
+    theme::set_terminal_depth_asked();
+    ev = p.feed("\x1bP1$r0m\x1b\\\x1b[?2026;2$y");
+    assert(ev.empty() && theme::terminal_truecolor());
+
+    // Alt+Shift+P is ESC P too: still a key, with what's typed after it.
+    ev = p.feed("\x1bP");
+    assert(ev.size() == 1 && get_key(ev[0]).mods.alt);
+    ev = p.feed("\x1bPx");
+    assert(ev.size() == 2 && get_key(ev[0]).mods.alt && !get_key(ev[1]).mods.alt);
+
+    theme::clear_terminal_depth();
+    theme::clear_terminal_colors();
     std::println("PASS\n");
 }
 

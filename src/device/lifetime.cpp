@@ -163,6 +163,7 @@ auto Device::cleanup() -> Status {
         (void)platform::io_write_all(output_handle_, "\x1b[?2031l");
         colors_live_ = false;
     }
+    depth_pending_ = false;   // (a late answer no longer turns 2031 on)
     // Give the window its old title back (saved at create).
     if (title_pushed_ && output_handle_ != platform::invalid_handle) {
         (void)platform::io_write_all(output_handle_, "\x1b[23;0t");
@@ -219,6 +220,7 @@ Device::~Device() {
         (void)platform::io_write_all(output_handle_, "\x1b[?2031l");
         colors_live_ = false;
     }
+    depth_pending_ = false;   // (a late answer no longer turns 2031 on)
     // Give the window its old title back (saved at create).
     if (title_pushed_ && output_handle_ != platform::invalid_handle) {
         (void)platform::io_write_all(output_handle_, "\x1b[23;0t");
@@ -263,6 +265,7 @@ Device::Device(Device&& o) noexcept
     title_pushed_  = std::exchange(o.title_pushed_, false);
     kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
     colors_live_   = std::exchange(o.colors_live_, false);
+    depth_pending_ = std::exchange(o.depth_pending_, false);
     answers_queries_ = o.answers_queries_;
     replies_drained_ = o.replies_drained_;
 }
@@ -301,6 +304,7 @@ Device& Device::operator=(Device&& o) noexcept {
         title_pushed_      = std::exchange(o.title_pushed_, false);
         kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);
         colors_live_       = std::exchange(o.colors_live_, false);
+        depth_pending_     = std::exchange(o.depth_pending_, false);
         answers_queries_   = o.answers_queries_;
         replies_drained_   = o.replies_drained_;
     }
