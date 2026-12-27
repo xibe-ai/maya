@@ -963,6 +963,7 @@ void Canvas::write_text(int x, int y, std::string_view text, uint16_t style_id) 
             if (maya::unicode::is_control(cp)) continue;
             if (keep_marks_ && cx > x && unicode::char_width(cp) == 0) {  // a mark on the glyph before it
                 int at = cx - 1;
+                if (at < 0 || at >= width_) continue;  // (its glyph is off the canvas: no cell to read)
                 if (Cell::unpack(base[row_off + static_cast<std::size_t>(at)]).width == 2 && at > x) --at;  // (wide: its left half)
                 if (at >= x_min && at < x_max) {
                     auto& e = marks_[static_cast<std::uint64_t>(y) * static_cast<std::uint64_t>(width_) + static_cast<std::uint64_t>(at)];
