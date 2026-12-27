@@ -466,6 +466,22 @@ TEST_CASE("style pool overflow returns default") {
     std::println("PASS\n");
 }
 
+// A mark whose glyph is off the canvas (text painted past the right edge, or
+// starting left of it) reads no cell, and lands on none.
+TEST_CASE("canvas marks off the edge") {
+    std::println("--- test_canvas_marks_off_the_edge ---");
+    StylePool pool;
+    Canvas canvas(4, 1, &pool);
+    canvas.keep_marks(true);
+    canvas.write_text(40, 0, "e\u0301", 0);
+    canvas.write_text(-3, 0, "e\u0301", 0);
+    canvas.write_text(2, 0, "abe\u0301", 0);
+    for (int x = 0; x < 4; ++x) assert(canvas.marks_at(x, 0).empty());
+    canvas.write_text(3, 0, "e\u0301", 0);  // the last column: on the canvas
+    assert(canvas.marks_at(3, 0) == "\u0301");
+    std::println("PASS\n");
+}
+
 // Canvas::clear_row drains one row's cells and resets last_col_[y],
 // rescanning max_y_ if the cleared row was the previous max.
 TEST_CASE("canvas clear row") {
