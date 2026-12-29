@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <optional>
 #include <string_view>
@@ -36,6 +35,22 @@ namespace {
 }
 [[nodiscard]] bool is_ws(char c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
+// The number `s` starts with, or `otherwise`. By hand: Apple's from_chars for a
+// double needs macOS 26, and strtod goes by the locale.
+[[nodiscard]] double number(std::string_view s, double otherwise) {
+    const bool minus = s.starts_with('-');
+    double n = 0, scale = 1;
+    bool digits = false, point = false;
+    for (const char c : s.substr(minus ? 1 : 0)) {
+        if (c == '.' && !point) { point = true; continue; }
+        if (c < '0' || c > '9') break;
+        digits = true;
+        n = n * 10 + (c - '0');
+        if (point) scale *= 10;
+    }
+    if (!digits) return otherwise;
+    return (minus ? -n : n) / scale;
 }
 
 [[nodiscard]] std::string_view trim(std::string_view s) {
@@ -237,8 +252,7 @@ std::optional<Color> parse_css_color(std::string_view tok) {
                 s = trim(s);
                 bool pct = !s.empty() && s.back() == '%';
                 if (pct) s = s.substr(0, s.size() - 1);
-                double v = 0; std::from_chars(s.data(), s.data() + s.size(), v);
-                return v;
+                return number(s, 0);
             };
             double h = num(parts[0]);
             double sp = num(parts[1]) / 100.0;
@@ -315,9 +329,7 @@ Style parse_inline_style(std::string_view css, Style base) {
             }
             if (saw_none) { out.underline = false; out.strikethrough = false; }
         } else if (ieq(prop, "opacity")) {
-            double v = 1.0;
-            std::from_chars(val.data(), val.data() + val.size(), v);
-            if (v < 0.6) out = out.with_dim();
+            if (number(val, 1.0) < 0.6) out = out.with_dim();
         } else if (ieq(prop, "visibility")) {
             if (ieq(val, "hidden")) out = out.with_dim();
         }
