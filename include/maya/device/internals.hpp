@@ -670,6 +670,7 @@ public:
     // it the coalesce gate silently drops one-shot visual changes (the theme
     // preview that rendered 28 KB and never reached the wire), because the
     // gate's own "the caller re-fires" assumption only holds for streams.
+    [[nodiscard]] bool last_render_was_empty() const noexcept { return empty_last_render_; }
     [[nodiscard]] bool has_deferred_frame() const noexcept {
         // Two terms, and they answer different questions.
         //
@@ -898,6 +899,20 @@ private:
     coherent::FullscreenState       fs_coherence_ = coherent::Divergent{};
     inline_frame::InlineCoherence   in_coherence_ = inline_frame::InlineFrame<inline_frame::Empty>{};
 
+    // The hardware cursor of a fullscreen program: where the last frame on
+    // the wire left it shown (none: hidden), and the DECSCUSR shape the wire
+    // carries (0: the terminal's own). A cell styled caret_anchor asks for
+    // it, as in the inline path: an editor's caret is then the terminal's
+    // cursor, with its blink, its thin bar, the input method's window beside
+    // it and a hollow box when the window loses the keyboard.
+    struct FsCaret {
+        int          x = 0, y = 0;
+        std::uint8_t shape = 0;
+        friend bool operator==(const FsCaret&, const FsCaret&) = default;
+    };
+    std::optional<FsCaret> fs_caret_;
+    std::uint8_t           fs_caret_shape_wire_ = 0;
+
     // -- Configuration --------------------------------------------------------
     Theme         theme_              = theme::native;
     Size          size_{};
@@ -977,6 +992,12 @@ private:
     // returns BEFORE composing — there are no pending bytes for
     // has_pending_writes() to notice. So the runtime has to say so itself.
     bool coalesced_last_render_ = false;
+    // The last render changed no cell: nothing went on the wire, so there is
+    // nothing for the terminal to acknowledge (Screen::send_probe). A program
+    // whose model ticks while its picture stands still (a timer, a poll)
+    // otherwise wrote a hide-cursor, an empty synchronized update and a
+    // status query at every tick, for as long as it ran.
+    bool empty_last_render_ = false;
     static constexpr int kHoldDecayFrames = 6;
     // Release-safe scrollback-invariant recovery counter. Bumped every
     // time the overflowed-frame gate (or the verify-poison arm) has to

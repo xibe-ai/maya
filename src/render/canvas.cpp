@@ -10,6 +10,7 @@
 #include "maya/device/environment.hpp"
 #include "maya/style/terminal_depth.hpp"
 #include "maya/style/theme.hpp"
+#include "maya/terminal/ansi.hpp"
 
 #include <mutex>
 #include <string>
@@ -58,7 +59,12 @@ static LitColor readable_fg(const Style& s, const Theme& th) noexcept {
 // contrast muted text keeps, so a dim label recedes without vanishing (the
 // reason SGR 2 was once switched off: Windows Terminal halves brightness and
 // dark inks disappeared).
-constexpr double kDimToward = 0.45, kDimFloor = 3.0;
+//
+// The floor is relative to the ink: dim keeps kDimKeep of the ink's contrast
+// above 1:1, capped at kDimFloor. A flat min(3:1, own contrast) made dim a
+// no-op for every ink already under 3:1 -- native's muted (a palette's
+// bright black, ~2.6:1) drew the same dimmed or not.
+constexpr double kDimToward = 0.45, kDimFloor = 3.0, kDimKeep = 0.6;
 
 // The ink a style paints, `dim` included: what build_sgr, the differential
 // path and look_of all emit, so the three cannot disagree. nullopt = no ink
@@ -82,7 +88,7 @@ static std::optional<LitColor> styled_fg(const Style& s, const Theme& th, int le
     // crush the step); a theme's own RGB ink is degraded like any other.
     if (mi.kind() == ColorKind::Rgb && mg.kind() == ColorKind::Rgb
         && (level >= 3 || ink.kind() == ColorKind::Rgb)) {
-        const double floor = std::min(kDimFloor, oklab::contrast(mi, mg));
+        const double floor = std::min(kDimFloor, 1.0 + (oklab::contrast(mi, mg) - 1.0) * kDimKeep);
         return oklab::ensure_contrast(oklab::mix(mi, mg, kDimToward), {mg}, floor);
     }
     if (ink.kind() == ColorKind::Rgb) return fg;            // an RGB ink on an unknown ground: leave it
@@ -533,9 +539,17 @@ void StylePool::write_transition_sgr_uncached(uint16_t prev_id, uint16_t new_id,
         if (to.italic) *p++ = '3';
         else          { *p++ = '2'; *p++ = '3'; }
     }
-    if (from.underline != to.underline) {
+    // (4:3 is a curly line; a plain 4 after it is a plain line again)
+    const auto drawn_kind = [](const Style& s) -> std::uint8_t {
+        return s.underline && s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline()
+                   ? s.underline_kind : std::uint8_t{0};
+    };
+    if (from.underline != to.underline || drawn_kind(from) != drawn_kind(to)) {
         sep();
-        if (to.underline) *p++ = '4';
+        if (to.underline) {
+            *p++ = '4';
+            if (const auto k = drawn_kind(to)) { *p++ = ':'; *p++ = static_cast<char>('0' + k); }
+        }
         else             { *p++ = '2'; *p++ = '4'; }
     }
     if (from.inverse != to.inverse) {
@@ -624,6 +638,8 @@ StylePool::Look StylePool::look_of(const Style& s) noexcept {
     l.attrs = static_cast<std::uint8_t>(
           (s.bold ? 1 : 0) | (s.italic ? 2 : 0) | (s.underline ? 4 : 0)
         | (s.inverse ? 8 : 0) | (s.strikethrough ? 16 : 0));
+    if (s.underline && s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline())
+        l.attrs = static_cast<std::uint8_t>(l.attrs | (s.underline_kind << 5));
     if (level <= 0) return l;                 // monochrome: colours never reach the wire
     if (auto f = styled_fg(s, th, level)) l.fg = f->degrade(level);
     if (s.bg.has_value()) {
@@ -647,7 +663,12 @@ std::string StylePool::build_sgr(const Style& s) {
     // readability floor, and SGR 2 only for a palette ink that can't be
     // measured, as the colour's own faint.
     if (s.italic)        { *p++ = ';'; *p++ = '3'; }
-    if (s.underline)     { *p++ = ';'; *p++ = '4'; }
+    if (s.underline) {
+        *p++ = ';'; *p++ = '4';
+        if (s.underline_kind >= 2 && s.underline_kind <= 5 && ansi::env_supports_styled_underline()) {
+            *p++ = ':'; *p++ = static_cast<char>('0' + s.underline_kind);
+        }
+    }
     if (s.inverse)       { *p++ = ';'; *p++ = '7'; }
     if (s.strikethrough) { *p++ = ';'; *p++ = '9'; }
 
@@ -717,6 +738,7 @@ std::size_t StylePool::hash_style(const Style& s) noexcept {
     if (s.conceal)       flags |= (1 << 6);
     if (s.caret_anchor)  flags |= (1 << 7);
     mix(flags);
+    if (s.underline && s.underline_kind) mix(0x4C00u | s.underline_kind);
     if (s.caret_shape) mix(0xCA00u | s.caret_shape);
     if (s.link) mix(0x11C0000u | s.link);
 
@@ -971,6 +993,7 @@ void Canvas::write_text(int x, int y, std::string_view text, uint16_t style_id) 
             if (maya::unicode::is_control(cp)) continue;
             if (keep_marks_ && cx > x && unicode::char_width(cp) == 0) {  // a mark on the glyph before it
                 int at = cx - 1;
+                if (at < 0 || at >= width_) continue;  // (its glyph is off the canvas: no cell to read)
                 if (Cell::unpack(base[row_off + static_cast<std::size_t>(at)]).width == 2 && at > x) --at;  // (wide: its left half)
                 if (at >= x_min && at < x_max) {
                     auto& e = marks_[static_cast<std::uint64_t>(y) * static_cast<std::uint64_t>(width_) + static_cast<std::uint64_t>(at)];

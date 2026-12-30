@@ -407,6 +407,28 @@ bool contains(const std::string& s, std::string_view needle) {
 
 } // namespace
 
+[[nodiscard]] bool env_supports_styled_underline() {
+    static const bool known = [] {
+        if (::maya::theme::terminal_is_dumb()) return false;
+        if (auto v = env_str("MAYA_UNDERCURL"); !v.empty()) return v != "0" && v != "false" && v != "no";
+        if (::maya::tmux::active()) return true;   // (tmux reads it, and sends on what its client draws)
+        const auto term_program = env_str("TERM_PROGRAM");
+        if (term_program == "Apple_Terminal") return false;
+        if (!env_str("KITTY_WINDOW_ID").empty() || !env_str("ALACRITTY_WINDOW_ID").empty() ||
+            !env_str("GHOSTTY_RESOURCES_DIR").empty() || !env_str("WEZTERM_EXECUTABLE").empty() ||
+            !env_str("WT_SESSION").empty() || !env_str("KONSOLE_VERSION").empty())
+            return true;
+        if (auto vte = env_str("VTE_VERSION"); !vte.empty() && std::atoi(vte.c_str()) >= 5200) return true;
+        if (term_program == "WezTerm" || term_program == "ghostty" || term_program == "hand" || term_program == "vscode" ||
+            term_program == "iTerm.app" || term_program == "rio" || term_program == "mintty")
+            return true;
+        const auto term = env_str("TERM");
+        return contains(term, "kitty") || contains(term, "ghostty") || contains(term, "wezterm") ||
+               contains(term, "alacritty") || contains(term, "foot") || contains(term, "rio") || contains(term, "contour");
+    }();
+    return known;
+}
+
 [[nodiscard]] bool env_supports_synchronized_output() {
     // TERM=dumb means NO escape sequences, so it cannot mean "supports a DEC
     // private mode". Checked before the force override, because a stale

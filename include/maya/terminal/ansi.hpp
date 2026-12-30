@@ -353,5 +353,16 @@ private:
 // flicker.
 [[nodiscard]] bool env_supports_synchronized_output();
 
+// Does the host terminal draw the underline styles of SGR 4:N (a curly
+// line under a mistake, a double, a dotted, a dashed one)? Unlike an
+// unknown private mode, an unknown `4:3` is NOT harmless everywhere: a
+// terminal that reads ':' as ';' turns it into "underline, italic". So
+// the styled form is sent only to terminals known to draw it (kitty,
+// WezTerm, Ghostty, foot, Alacritty, VTE 0.52+, iTerm2, Windows Terminal,
+// Konsole, VS Code, hand; and tmux, which draws it or falls back to the
+// plain line itself); everyone else gets the plain underline.
+// MAYA_UNDERCURL=1 / =0 overrides.
+[[nodiscard]] bool env_supports_styled_underline();
+
 } // namespace ansi
 } // namespace maya

@@ -224,6 +224,12 @@ void Device::suspend(const std::function<void()>& fn) {
     // scrollback, so the repaint after the child does not print them again.
     release_inline_frame();
 
+    // (the child draws its own cursor: ours gives the shape back)
+    if (fs_caret_shape_wire_ != 0 && output_handle_ != platform::invalid_handle) {
+        (void)platform::io_write_all(output_handle_, "\x1b[0 q");
+        fs_caret_shape_wire_ = 0;
+    }
+    fs_caret_.reset();
     if (mouse_enabled_ && output_handle_ != platform::invalid_handle)
         (void)platform::io_write_all(output_handle_, kMouseOff);
     if (output_handle_ != platform::invalid_handle)

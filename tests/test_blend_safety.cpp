@@ -270,6 +270,39 @@ TEST_CASE("blend safety: dim is drawn, measured or as the terminal's faint") {
     CHECK(off.find("2;39") != std::string::npos, "unmeasured: the terminal's own faint, got %s", off.c_str());
 }
 
+// ── dim recedes even a quiet ink ────────────────────────────────────────
+//
+// The floor used to be min(3:1, the ink's own contrast), so any ink already
+// under 3:1 -- native's muted, a palette's bright black at ~2.6:1 -- was
+// pushed straight back to where it started: muted + dim drew exactly as
+// muted, and the thinking tape's noise sat level with its offset and sweep.
+TEST_CASE("blend safety: dim recedes an ink that is already under 3:1") {
+    if (terminal_color_level() < 3) return;
+    theme::set_live(theme::native);
+    theme::clear_terminal_colors();
+    const LitColor paper = LitColor::rgb(0x14, 0x15, 0x1a);
+    const LitColor grey  = LitColor::rgb(0x58, 0x5a, 0x62);   // Orchid Night bright black
+    theme::set_terminal_colors(LitColor::rgb(0xe8, 0xe9, 0xee), paper);
+    theme::set_terminal_palette(8, grey);
+    StylePool pool;
+    (void)pool.retheme();
+    auto ink_of = [&](Style st) {
+        const std::string s = std::string{pool.sgr(pool.intern(st))};
+        unsigned r = 0, g = 0, b = 0;
+        if (const auto at = s.find("38;2;"); at != std::string::npos)
+            (void)std::sscanf(s.c_str() + at + 5, "%u;%u;%u", &r, &g, &b);
+        return LitColor::rgb(static_cast<uint8_t>(r), static_cast<uint8_t>(g), static_cast<uint8_t>(b));
+    };
+    const double full = oklab::contrast(grey, paper);
+    const double dim  = oklab::contrast(ink_of(Style{}.with_fg(Color::slot(ThemeSlot::Muted)).with_dim()), paper);
+    CHECK(dim < full - 0.3, "muted + dim recedes from muted (%.2f -> %.2f)", full, dim);
+    CHECK(dim > 1.4, "and is still there (%.2f)", dim);
+    const double text_dim = oklab::contrast(ink_of(Style{}.with_dim()), paper);
+    CHECK(text_dim > full, "dim text stays above muted (%.2f vs %.2f)", text_dim, full);
+    theme::clear_terminal_colors();
+    (void)pool.retheme();
+}
+
 // ── No answer: the terminal's own dimming ───────────────────────────────
 TEST_CASE("blend safety: unmeasured, a fade toward the canvas is the terminal's faint") {
     theme::clear_terminal_colors();

@@ -55,6 +55,12 @@ struct Style {
     bool strikethrough = false;
     bool inverse       = false;
 
+    /// How an underline is drawn: 0 a plain line; 2 double, 3 curly (the
+    /// squiggle under a mistake), 4 dotted, 5 dashed (SGR 4:N). Says nothing
+    /// without `underline`. A terminal that draws only the plain line gets
+    /// the plain line (ansi::env_supports_styled_underline).
+    std::uint8_t underline_kind = 0;
+
     /// SGR 8 (conceal / hidden). The cell still occupies its column(s) but
     /// paints NO glyph, independent of the terminal background. This is the
     /// true "occupy width, show nothing" primitive the streaming reveal's
@@ -142,6 +148,14 @@ struct Style {
     [[nodiscard]] constexpr Style with_underline(bool v = true) const noexcept {
         Style s = *this;
         s.underline = v;
+        return s;
+    }
+
+    /// Return a copy underlined with a squiggle: what marks a mistake.
+    [[nodiscard]] constexpr Style with_curly_underline() const noexcept {
+        Style s = *this;
+        s.underline = true;
+        s.underline_kind = 3;
         return s;
     }
 
@@ -260,7 +274,7 @@ struct Style {
         if (other.bold)          out.bold          = true;
         if (other.dim)           out.dim           = true;
         if (other.italic)        out.italic        = true;
-        if (other.underline)     out.underline     = true;
+        if (other.underline)   { out.underline     = true; out.underline_kind = other.underline_kind; }
         if (other.strikethrough) out.strikethrough = true;
         if (other.inverse)       out.inverse       = true;
         if (other.conceal)       out.conceal       = true;

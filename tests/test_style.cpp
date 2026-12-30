@@ -55,6 +55,33 @@ TEST_CASE("style underline sgr") {
     std::println("PASS\n");
 }
 
+TEST_CASE("style curly underline: 4:3 where the terminal draws it, a plain line elsewhere") {
+    std::println("--- test_style_curly_underline ---");
+    StylePool pool;
+    const Style plain = Style{}.with_underline();
+    const Style curly = Style{}.with_curly_underline();
+    assert(curly.underline && curly.underline_kind == 3 && !(curly == plain));
+    const auto p = pool.intern(plain), c = pool.intern(curly);
+    assert(p != c);                                   // two styles, whatever the terminal
+    assert((Style{}.with_bold() | curly).underline_kind == 3);   // the kind travels with the underline
+    const std::string sgr{pool.sgr(c)};
+    std::string to_curly, to_plain, off;
+    pool.write_transition_sgr(p, c, to_curly);
+    pool.write_transition_sgr(c, p, to_plain);
+    pool.write_transition_sgr(c, pool.intern(Style{}), off);
+    if (ansi::env_supports_styled_underline()) {
+        assert(sgr.find(";4:3") != std::string::npos);
+        assert(to_curly.find("4:3") != std::string::npos);                              // plain → curly says so
+        assert(to_plain.find("[4m") != std::string::npos);                              // and back
+        assert(!pool.same_look(p, c));
+    } else {
+        assert(sgr.find(':') == std::string::npos && sgr.find(";4") != std::string::npos);   // never a form it would misread
+        assert(to_curly.find(':') == std::string::npos && to_plain.find(':') == std::string::npos);
+    }
+    assert(off.find("24") != std::string::npos);
+    std::println("PASS\n");
+}
+
 TEST_CASE("style inverse sgr") {
     std::println("--- test_style_inverse_sgr ---");
     auto s = Style{}.with_inverse();
