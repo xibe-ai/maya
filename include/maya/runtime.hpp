@@ -32,6 +32,7 @@
 
 #include <jaal/jaal.hpp>
 #include <jaal/core/co_owned.hpp>
+#include <jaal/core/flag.hpp>
 #include <jaal/core/sync.hpp>
 #include <jaal/kernel/delay.hpp>
 #include <jaal/kernel/loop.hpp>
@@ -125,6 +126,9 @@ using ::jaal::co_owned;         // Sync state that jobs and their owner share
 using ::jaal::guarded;          // a value only reachable under its lock: guarded<T, Rank>
 using ::jaal::cell;             // a LEAF lock usable with no capability: captureless body, Sendable in/out
 using ::jaal::lazy;             // built once on first use, then read-only (Sync)
+using ::jaal::flag;             // one shared bit (signal-safe), its memory orders inside
+using ::jaal::id_source;        // 1, 2, 3, ... from any thread, never the same twice
+namespace shm = ::jaal::shm;    // a word in memory another process maps too
 // Lock order is a type (jaal core/capability.hpp). A lock's rank:
 using ::jaal::rank;             // rank<N, "name">: lower ranks are taken first
 using ::jaal::leaf;             // the default rank: taken last, alone
@@ -159,6 +163,7 @@ using ::jaal::kernel::CheckedJob;               // captureless body, Sendable ar
 using ::jaal::kernel::require_job;
 using ::jaal::kernel::delay_for;                // a sleep that wakes on stop
 using ::jaal::kernel::backoff_for;              // a short capped pause, legal under a lock
+using ::jaal::kernel::pause_for;                // a plain pause with no stop to hand; aborts under a lock
 // The std library's blocking waits, held to the same rule (need unlocked).
 using ::jaal::wait;                             // future.get()
 using ::jaal::wait_for;                         // future.wait_for(d)
@@ -189,6 +194,20 @@ using ::jaal::platform::stream_to;
 using ::jaal::platform::interest;
 using ::jaal::platform::readiness;
 using ::jaal::platform::wait_result;
+// One wait on a set made anew each time; a signal ends it.
+using ::jaal::platform::wait_once;
+using ::jaal::platform::wait_item;
+// A program that is nobody's child (a link's browser, a daemon).
+using ::jaal::platform::start_detached;
+// Children known by their id, for a program that execs in place (POSIX).
+using ::jaal::platform::given_streams;
+using ::jaal::platform::start_child;
+using ::jaal::platform::start_copy;
+using ::jaal::platform::reap_child;
+using ::jaal::platform::wait_child;
+using ::jaal::platform::end_child;
+using ::jaal::platform::child_signal;
+using ::jaal::platform::signal_child;
 #if !MAYA_OS_WINDOWS
 using ::jaal::platform::posix_process;
 using ::jaal::platform::posix_pty;       // + release()/adopt(): a pty across exec
@@ -224,6 +243,7 @@ using ::jaal::platform::process_cwd;
 // Local sockets: AF_UNIX on every OS (afunix on Windows).
 using ::jaal::platform::local_stream;
 using ::jaal::platform::local_listener;
+using ::jaal::platform::peer_identity;    // local_stream::peer(): who connected, as the OS says
 using ::jaal::platform::can_pass_handles;
 using ::jaal::platform::remove_socket_path;
 using ::jaal::platform::max_socket_path;
