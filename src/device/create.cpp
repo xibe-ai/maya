@@ -283,8 +283,11 @@ auto Device::create(Options cfg) -> Result<Device> {
         return !(term && std::string_view{term}.starts_with("linux"));
     }();
     const bool want_colors = terminal_color_level() >= 3 || ask_depth;
-    if (want_cpr || want_5522 || want_colors) {
-        std::string ask;
+    // Can it draw pictures, and how large is a cell? Fullscreen only: that is where they are placed.
+    graphics::measure_cell(output_h);
+    std::string ask;
+    if (rt.alt_terminal_ && !rt.grid_mode_) ask = graphics::ask();
+    if (want_cpr || want_5522 || want_colors || !ask.empty()) {
         if (want_cpr)  ask += "\x1b[6n";
         if (want_5522) ask += "\x1b[?5522$p";
         if (ask_depth) {
@@ -407,6 +410,15 @@ auto Device::create(Options cfg) -> Result<Device> {
             for (int k = 0; k < 16; ++k)
                 if (!term_pal[k]) term_pal[k] = take_osc_color(resp, 4, k);
         };
+        auto take_graphics = [&] {
+            for (auto i = resp.find('\x1b'); i != std::string::npos; i = resp.find('\x1b', i)) {
+                const std::string_view at = std::string_view(resp).substr(i);
+                std::size_t n = at.starts_with("\x1b_G") || at.starts_with("\x1bP>|") ? replies::reply_length(at) : 0;
+                if (n == 0 && at.starts_with("\x1b[6;")) n = at.find('t') == std::string_view::npos ? 0 : at.find('t') + 1;
+                if (n == 0 || n == replies::kNotAReply || !graphics::take(at.substr(0, n))) ++i;
+                else resp.erase(i, n);
+            }
+        };
         bool fenced = false;
         // The depth answers: `DCS 1 $ r ... m ST` with the 24-bit pen in it,
         // or mode 2026 known (each erased once whole).
@@ -426,10 +438,12 @@ auto Device::create(Options cfg) -> Result<Device> {
                 resp += data;
                 if (want_cpr && row == 0) row = take_cpr(resp);
                 if (want_5522 && ps < 0)  ps = take_rpm(resp);
+                take_graphics();   // (first: take_depth() drops every other DCS)
                 take_depth();
                 take_colors();
                 // DA1 is answered last: once it's here, so is the rest.
-                if (take_da1(resp)) { fenced = true; break; }
+                fenced = fenced || take_da1(resp);
+                if (fenced && !graphics::waiting()) break;
             } else {
                 // Wake when the reply arrives, not on a timer.
                 (void)platform::io_poll_readable(rt.input_handle_, 2);
@@ -439,6 +453,7 @@ auto Device::create(Options cfg) -> Result<Device> {
             rt.answers_queries_ = true;
             if (want_cpr && row == 0) row = take_cpr(resp);
             if (want_5522 && ps < 0)  ps = take_rpm(resp);
+            take_graphics();
             take_depth();
             take_colors();
         }

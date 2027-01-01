@@ -21,6 +21,7 @@ void Device::handle_resize() {
         render_ctx_.width      = size_.width.raw();
         render_ctx_.height     = size_.height.raw();
         render_ctx_.generation = resize_generation_;
+        graphics::measure_cell(output_handle_);   // (a larger font is a smaller screen)
 
         // Width vs height-only resize have very different costs in
         // inline mode:

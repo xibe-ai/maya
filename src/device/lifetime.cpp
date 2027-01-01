@@ -138,6 +138,11 @@ auto Device::cleanup() -> Status {
     // Idempotent — finalize on Sealed is a no-op, so the dtor calling
     // this again (exception path) emits nothing twice.
     finalize_inline_frame();
+    if (!graphics_.empty() && output_handle_ != platform::invalid_handle) {   // its pictures stay in a terminal otherwise
+        std::string gone;
+        graphics_.clear(gone);
+        (void)platform::io_write_all(output_handle_, gone);
+    }
     // Disable mouse reporting if create() turned it on. The InlineMode /
     // AltScreen terminal destructors restore raw mode + screen state but
     // know nothing about mouse tracking, so without this the terminal is
@@ -206,6 +211,11 @@ Device::~Device() {
     // the cursor must return to the resting row before the Terminal
     // dtor's \r\n. Idempotent (finalize on Sealed emits nothing).
     finalize_inline_frame();
+    if (!graphics_.empty() && output_handle_ != platform::invalid_handle) {   // its pictures stay in a terminal otherwise
+        std::string gone;
+        graphics_.clear(gone);
+        (void)platform::io_write_all(output_handle_, gone);
+    }
     // The cursor's shape is the terminal's, for whatever runs next.
     if (fs_caret_shape_wire_ != 0 && output_handle_ != platform::invalid_handle) {
         (void)platform::io_write_all(output_handle_, "\x1b[0 q");
@@ -267,6 +277,7 @@ Device::Device(Device&& o) noexcept
 {
     mouse_enabled_ = std::exchange(o.mouse_enabled_, false);
     fs_caret_ = std::exchange(o.fs_caret_, std::nullopt);
+    graphics_ = std::exchange(o.graphics_, {});
     fs_caret_shape_wire_ = std::exchange(o.fs_caret_shape_wire_, std::uint8_t{0});
     hover_motion_  = std::exchange(o.hover_motion_, false);
     title_pushed_  = std::exchange(o.title_pushed_, false);
@@ -307,6 +318,7 @@ Device& Device::operator=(Device&& o) noexcept {
         inline_frame_rows_ = o.inline_frame_rows_;
         startup_events_    = std::move(o.startup_events_);
         mouse_enabled_     = std::exchange(o.mouse_enabled_, false);
+        graphics_          = std::exchange(o.graphics_, {});
         hover_motion_      = std::exchange(o.hover_motion_, false);
         title_pushed_      = std::exchange(o.title_pushed_, false);
         kitty_kbd_enabled_ = std::exchange(o.kitty_kbd_enabled_, false);

@@ -228,6 +228,7 @@ set(MAYA_LIB_SOURCES
     src/element/text.cpp
     src/terminal/ansi.cpp
     src/terminal/tmux.cpp
+    src/terminal/graphics.cpp
     src/terminal/scrollback.cpp
     src/terminal/input.cpp
     src/terminal/writer.cpp
@@ -718,6 +719,7 @@ if(MAYA_BUILD_TESTS)
         tests/test_coalesce_never_drops.cpp
         tests/test_color_tier_consistency.cpp
         tests/test_widgets.cpp
+        tests/test_graphics.cpp
         tests/tab_strip_test.cpp
         tests/xibe_widgets_test.cpp
         tests/stat_sheet_test.cpp

@@ -1,6 +1,7 @@
 #include "maya/terminal/input.hpp"
 #include "maya/style/terminal_colors.hpp"
 #include "maya/style/terminal_depth.hpp"
+#include "maya/terminal/graphics.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -134,6 +135,22 @@ auto InputParser::feed(std::string_view bytes) -> std::vector<Event> {
         switch (state_) {
         case State::Ground:
             if (ch == 0x1b) {
+                // An answer about pictures that came after the startup's wait
+                // for it (a slow link): no key, and no letters.
+                if (const auto rest = bytes.substr(i); rest.starts_with("\x1b_G") || rest.starts_with("\x1bP>|")) {
+                    const std::size_t n = replies::reply_length(rest);
+                    if (n != 0 && n != replies::kNotAReply && graphics::take(rest.substr(0, n))) {
+                        i += n - 1;
+                        break;
+                    }
+                    if (n == 0) {   // the rest of it is on its way: parse_osc gives it to take()
+                        buf_ = rest.substr(0, 2);
+                        ++i;
+                        state_ = State::Osc;
+                        escape_start_ = clock::now();
+                        break;
+                    }
+                }
                 // Start of escape sequence
                 buf_.clear();
                 buf_ += static_cast<char>(ch);
@@ -1056,6 +1073,7 @@ void InputParser::parse_ss3(uint8_t ch, std::vector<Event>& events) {
 }
 
 void InputParser::parse_osc([[maybe_unused]] std::vector<Event>& events) {
+    if (buf_.size() > 1 && buf_[1] != ']' && (graphics::take(buf_) || buf_[1] != 'P')) return;   // (see Ground; a DCS that is not its own is read below)
     // buf_ holds the whole sequence including the leading "\x1b]" and the
     // trailing terminator (BEL, or ESC \). Strip both ends to the OSC
     // body "<Ps>;<Pt>".

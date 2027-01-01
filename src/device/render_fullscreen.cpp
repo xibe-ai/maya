@@ -46,6 +46,7 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
             // Hard I/O error — toss residue and demote to Divergent so
             // the next successful render does a full serialize.
             writer_->discard_residue();
+            graphics_.forget();
             fs_coherence_ = coherent::Divergent{};
             return d;
         }
@@ -104,10 +105,14 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
         // Synced → Synced (success) or Synced → Divergent (write fail).
         [&](coherent::FullscreenSynced& s) -> coherent::FullscreenState {
             out_.clear();
-            auto opened = RenderPipeline<stage::Idle>::start(canvas_, pool_, theme_, out_)
+            graphics::detail::painted().clear();
+            auto painted = RenderPipeline<stage::Idle>::start(canvas_, pool_, theme_, out_)
                 .clear()
-                .paint(root, layout_nodes_)
-                .open_frame(emit_sync_wrapper_);
+                .paint(root, layout_nodes_);
+            // (before the synchronized block: a terminal gives up on one that takes long)
+            graphics_.frame(graphics::detail::painted(), out_);
+            const std::size_t pixels = out_.size();
+            auto opened = std::move(painted).open_frame(emit_sync_wrapper_);
             const std::size_t opened_at = out_.size();
             const auto caret = find_caret();
             auto diffed = std::move(opened).write_diff(s.front);
@@ -115,8 +120,16 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
                 // No cell differs from what the terminal shows: the frame is
                 // not sent. (Its wrapper alone was 30 bytes and a wake of the
                 // terminal at every tick of an idle program.)
-                out_.clear();
-                empty_last_render_ = true;
+                out_.resize(pixels);
+                empty_last_render_ = out_.empty();
+                if (!out_.empty())   // (only a picture that is gone)
+                    if (auto wr = writer_->write_or_buffer(out_); !wr) {
+                        writer_->discard_residue();
+                        graphics_.forget();
+                        write_status = wr;
+                        fs_caret_.reset();
+                        return coherent::Divergent{};
+                    }
                 canvas_.reset_damage();
                 return coherent::FullscreenSynced{std::move(s.front)};
             }
@@ -130,6 +143,7 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
             // tail is from a frame we're about to abandon.
             if (auto wr = writer_->write_or_buffer(out_); !wr) {
                 writer_->discard_residue();
+                graphics_.forget();
                 write_status = wr;
                 fs_caret_.reset();
                 return coherent::Divergent{};       // drop the stale front
@@ -148,10 +162,12 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
         // Divergent → Synced (success) or Divergent → Divergent (write fail).
         [&](coherent::Divergent) -> coherent::FullscreenState {
             out_.clear();
-            auto opened = RenderPipeline<stage::Idle>::start(canvas_, pool_, theme_, out_)
+            graphics::detail::painted().clear();
+            auto painted = RenderPipeline<stage::Idle>::start(canvas_, pool_, theme_, out_)
                 .clear()
-                .paint(root, layout_nodes_)
-                .open_frame(emit_sync_wrapper_);
+                .paint(root, layout_nodes_);
+            graphics_.frame(graphics::detail::painted(), out_);
+            auto opened = std::move(painted).open_frame(emit_sync_wrapper_);
             // Home + serialize every row (no \x1b[2J — flashes inside DEC
             // sync). serialize() appends \x1b[K per row to wipe stale
             // trailing content.
@@ -162,6 +178,7 @@ auto Device::render_fullscreen(const Element& root, int w) -> Status {
             std::move(opened).close_frame(emit_sync_wrapper_);
             if (auto wr = writer_->write_or_buffer(out_); !wr) {
                 writer_->discard_residue();
+                graphics_.forget();
                 write_status = wr;
                 fs_caret_.reset();
                 return coherent::Divergent{};

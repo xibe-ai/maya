@@ -28,6 +28,7 @@
 #include "../core/simd.hpp"
 #include "../platform/detect.hpp"
 #include "../terminal/ansi.hpp"
+#include "../terminal/graphics.hpp"
 
 namespace maya {
 
@@ -54,6 +55,9 @@ MAYA_FORCEINLINE void encode_utf8(char32_t cp, std::string& out) {
             buf[1] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
             buf[2] = static_cast<char>(0x80 | (cp & 0x3F));
             len = 3;
+        } else if (cp > 0x10FFFF) [[unlikely]] {   // a cell of a picture
+            graphics::append_placeholder(cp, out);
+            return;
         } else {
             buf[0] = static_cast<char>(0xF0 | (cp >> 18));
             buf[1] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));

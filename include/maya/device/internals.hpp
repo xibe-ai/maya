@@ -48,6 +48,7 @@
 #include "../render/scrollback_replay.hpp"
 #include "../render/serialize.hpp"
 #include "../style/theme.hpp"
+#include "../terminal/graphics.hpp"
 #include "../terminal/input.hpp"
 #include "../terminal/terminal.hpp"
 #include "../terminal/writer.hpp"
@@ -911,6 +912,8 @@ private:
         friend bool operator==(const FsCaret&, const FsCaret&) = default;
     };
     std::optional<FsCaret> fs_caret_;
+    // The pictures the terminal keeps for a fullscreen program (kitty graphics).
+    graphics::Store        graphics_;
     std::uint8_t           fs_caret_shape_wire_ = 0;
 
     // -- Configuration --------------------------------------------------------
@@ -1105,6 +1108,7 @@ public:
         if (auto d = writer_->try_drain_residue(); !d) {
             if (d.error().kind != ErrorKind::WouldBlock) {
                 writer_->discard_residue();          // hard error: repaint from scratch
+                graphics_.forget();
                 fs_coherence_ = coherent::Divergent{};
                 return true;
             }

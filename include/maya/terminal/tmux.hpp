@@ -111,6 +111,10 @@ enum class Feature {
 // / not in tmux. Read from the same cached probe, no extra round-trip.
 [[nodiscard]] int history_limit() noexcept;
 
+// $TERM of the terminal tmux runs in ("xterm-kitty"), "" when unknown / not
+// in tmux: tmux answers XTVERSION with its own name.
+[[nodiscard]] std::string client_term();
+
 // Wrap `seq` for tmux passthrough: `\ePtmux;` + seq with every ESC
 // DOUBLED + `\e\\`. Returns `seq` UNCHANGED when tmux is not in the
 // path, so call sites stay branch-free.

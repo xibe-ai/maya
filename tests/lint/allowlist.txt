@@ -79,6 +79,9 @@ widget/xibe/markdown/streaming/commit.cpp: mutex
 # The executor hook (core/executor.hpp) is set by maya::run before the program
 # starts and cleared after; a mutex covers that and the shared_ptr a widget reads.
 core/executor.cpp: mutex
+# Picture ids: a counter that fetch_add()s, since pictures are made on workers.
+# Nothing else is shared, and no order is read from it.
+terminal/graphics.cpp: atomic
 # tmux.cpp also takes a mutex (see its thread_local line above): the probe
 # cache is read from the UI thread and a clipboard worker, and libmaya can't
 # link jaal.

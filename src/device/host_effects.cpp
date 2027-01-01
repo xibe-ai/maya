@@ -230,6 +230,11 @@ void Device::suspend(const std::function<void()>& fn) {
         fs_caret_shape_wire_ = 0;
     }
     fs_caret_.reset();
+    if (!graphics_.empty()) {   // the child gets a terminal without our pictures; they are sent again after it
+        std::string gone;
+        graphics_.clear(gone);
+        (void)platform::io_write_all(output_handle_, gone);
+    }
     if (mouse_enabled_ && output_handle_ != platform::invalid_handle)
         (void)platform::io_write_all(output_handle_, kMouseOff);
     if (output_handle_ != platform::invalid_handle)

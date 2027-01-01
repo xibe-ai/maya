@@ -314,6 +314,12 @@ int history_limit() noexcept {
     return active() ? probe().history_limit : 0;
 }
 
+std::string client_term() {
+    if (!active()) return {};
+    const std::string id = probe().client_id;   // "tty/termname"
+    return id.substr(id.rfind('/') + 1);
+}
+
 bool has_feature(Feature f) noexcept {
     if (!active()) return false;
     return list_contains(probe().features, feature_name(f));
