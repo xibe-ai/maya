@@ -211,6 +211,23 @@ InlineFrameState InlineFrameState::committed(ScrollbackMarker marker) && noexcep
 
     uint64_t* data = s.prev_cells_.data();
     if (data != nullptr && shift + remaining <= s.prev_cells_.size()) {
+        // Remember the newest of the rows that leave.
+        auto& tail = s.history_tail_;
+        std::vector<uint64_t> keys;
+        int blank = 0;
+        for (int y = rows - 1; y >= 0 && keys.size() < HistoryTail::kMax; --y) {
+            const uint64_t k = row_text_key(data + static_cast<std::size_t>(y) * W, s.prev_width_);
+            if (k != 0) keys.push_back(k);
+            else if (keys.empty()) ++blank;
+        }
+        if (keys.empty()) {
+            tail.blank_after += blank;
+        } else {
+            for (auto it = tail.keys.rbegin(); it != tail.keys.rend() && keys.size() < HistoryTail::kMax; ++it)
+                keys.push_back(*it);
+            std::ranges::reverse(keys);
+            tail = {std::move(keys), blank};
+        }
         std::memmove(data, data + shift, remaining * sizeof(uint64_t));
     }
     s.prev_rows_ -= rows;

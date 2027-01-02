@@ -2,6 +2,8 @@
 // row-diff byte producer behind compose_inline_frame.
 #include "serialize_internal.hpp"
 
+#include <vector>
+
 namespace maya {
 
 using namespace serialize_detail;
@@ -191,6 +193,51 @@ void emit_caret_cosmetics(std::string& out,
         }
         color_state = color;
     }
+}
+
+} // namespace
+
+namespace {
+
+// The canvas row a recovery repaint must start at so that nothing falls
+// between the scrollback and the screen.
+//
+// It shows the last screenful, from `top`. But if the frame got taller above
+// its own bottom (turns redrawn in a taller style, a bigger composer), rows
+// between the last one in the scrollback and `top` were never scrolled off:
+// painting from `top` leaves them in neither. So look for the last rows that
+// did scroll off, by text, and start right below them; the terminal scrolls
+// the rest up as the paint runs past its bottom. `top` if they aren't there:
+// the frame shows something else now.
+[[nodiscard]] int first_unscrolled_row(const HistoryTail& tail, const uint64_t* cells,
+                                       int content_rows, int top, int term_h, int W) {
+    if (top <= 0 || tail.keys.empty()) return top;
+    std::vector<std::pair<uint64_t, int>> text;       // rows that say something, and where
+    for (int y = std::max(0, top - 3 * term_h); y < content_rows; ++y)
+        if (const uint64_t k = row_text_key(cells + static_cast<std::size_t>(y) * static_cast<std::size_t>(W), W))
+            text.emplace_back(k, y);
+    // The newest scrolled-off row there is no doubt about: its text occurs
+    // once, or the row before it agrees too ("turn 7." alone proves nothing).
+    // Newer ones that aren't found were restyled, but they did scroll off:
+    // skip as many rows.
+    for (std::size_t last = tail.keys.size(); last-- > 0;) {
+        std::size_t best = 0, at = 0, seen = 0;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            std::size_t run = 0;
+            while (run <= i && run <= last && text[i - run].first == tail.keys[last - run]) ++run;
+            if (run == 0) continue;
+            ++seen;
+            if (run >= best) { best = run; at = i; }
+        }
+        if (seen != 1 && best < 2) continue;
+        at += tail.keys.size() - 1 - last;
+        if (at >= text.size()) return top;
+        int from = text[at].second + 1;
+        const int next = at + 1 < text.size() ? text[at + 1].second : content_rows;
+        from += std::min(tail.blank_after, next - from);      // blank rows too
+        return std::min(from, top);
+    }
+    return top;
 }
 
 } // namespace
@@ -706,7 +753,9 @@ compose_inline_frame_impl(const Canvas& canvas,
             // start_row clamps to content_rows - term_h, the cursor_up
             // clamps to term_h - 1, serialize emits exactly term_h
             // rows with term_h - 1 inter-row \r\n's — fills the
-            // viewport in place, no bottom-edge scroll.
+            // viewport in place, no bottom-edge scroll. It starts higher
+            // only for rows that never reached scrollback
+            // (first_unscrolled_row), which scroll into it.
             //
             // ── Shrink case: erase prior frame's top rows ──────────
             //
@@ -767,7 +816,8 @@ compose_inline_frame_impl(const Canvas& canvas,
                 out += "\x1b[K";
                 out += '\n';
             }
-            serialize(canvas, pool, out, content_rows, start_row);
+            serialize(canvas, pool, out, content_rows,
+                      first_unscrolled_row(state.history_tail_, cells, content_rows, start_row, term_h, W));
             out += "\x1b[J";
             // serialize() left the cursor on the bottom row. If that row is
             // painted to the right edge, the cursor is stuck ON column W-1

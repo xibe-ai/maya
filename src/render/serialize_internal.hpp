@@ -34,6 +34,21 @@ inline uint64_t hash_row(const uint64_t* row, std::size_t W, int y) noexcept {
     return h;
 }
 
+// What a row says, for telling whether two frames show the same one: its
+// glyphs, without blanks, box drawing and block elements, which a change of
+// style moves around. 0 for a row with none.
+inline uint64_t row_text_key(const uint64_t* row, int W) noexcept {
+    uint64_t h = 14695981039346656037ULL;
+    bool any = false;
+    for (int x = 0; x < W; ++x) {
+        const auto ch = static_cast<char32_t>(row[x] & 0xFFFFFFFFu);
+        if (ch <= U' ' || (ch >= 0x2500 && ch <= 0x259F)) continue;
+        h = (h ^ ch) * 1099511628211ULL;
+        any = true;
+    }
+    return any ? h | 1 : 0;
+}
+
 // Combine per-row hashes into the single shadow hash. XOR is
 // associative/commutative so a single changed row can be updated in
 // O(1) by XORing out the old row hash and XORing in the new one.
