@@ -147,5 +147,60 @@ check(rc == 0, f"'q' quits with exit 0 (got {rc})")
 if rc is None:
     os.kill(pid, signal.SIGKILL)
 
+
+# Job control, with this script's child standing in for the shell: it starts the
+# program in its own group, and on a stop takes the terminal, notes whether it
+# was left usable, and continues the program.
+def job_shell(out, sig):
+    signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+    kid = os.fork()
+    if kid == 0:
+        os.setpgid(0, 0)
+        os.tcsetpgrp(0, os.getpid())
+        signal.signal(signal.SIGTTOU, signal.SIG_DFL)
+        os.execv(BIN, [BIN])
+    time.sleep(0.8)
+    os.kill(kid, sig)
+    _, st = os.waitpid(kid, os.WUNTRACED)
+    os.tcsetpgrp(0, os.getpgrp())
+    cooked = bool(termios.tcgetattr(0)[3] & termios.ICANON)
+    # What a shell does before its prompt, whatever state it finds.
+    mode = termios.tcgetattr(0)
+    mode[3] |= termios.ICANON | termios.ECHO
+    termios.tcsetattr(0, termios.TCSANOW, mode)
+    os.tcsetpgrp(0, kid)
+    os.kill(kid, signal.SIGCONT)
+    time.sleep(0.5)
+    raw = not termios.tcgetattr(0)[3] & termios.ICANON
+    os.write(out, b"%d%d%d" % (os.WIFSTOPPED(st), cooked, raw))
+    os.waitpid(kid, 0)
+    os._exit(0)
+
+
+for sig, name in ((signal.SIGTSTP, "SIGTSTP"), (signal.SIGSTOP, "SIGSTOP")):
+    r, w = os.pipe()
+    pid, fd = pty.fork()
+    if pid == 0:
+        job_shell(w, sig)
+    set_size(fd, 24, 80)
+    screen.reset()
+    screen.resize(24, 80)
+    end, got = time.time() + 6, b""
+    while time.time() < end and not got:
+        settle(0.05, 0.1)
+        if select.select([r], [], [], 0)[0]:
+            got = os.read(r, 3)
+    check(got[:1] == b"1", f"{name} stops the program")
+    if sig == signal.SIGTSTP:      # SIGSTOP gives no chance to tidy up
+        check(got[1:2] == b"1", f"{name} hands the shell a cooked terminal")
+    check(got[2:] == b"1", f"{name}: raw mode is back after it is continued")
+    os.write(fd, b"+")
+    settle()
+    check(field("count") == "1", f"{name}: keys work after it is continued")
+    os.write(fd, b"q")
+    settle(0.3)
+    os.close(fd)
+    os.waitpid(pid, 0)
+
 print(f"\nhost_pty_test: {'ok' if failures == 0 else f'{failures} FAILED'}")
 sys.exit(1 if failures else 0)

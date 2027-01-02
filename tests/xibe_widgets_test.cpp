@@ -14,12 +14,16 @@
 
 #include <maya/dsl.hpp>
 #include <maya/print.hpp>
+#include <maya/widget/xibe/agent_timeline.hpp>
+#include <maya/widget/xibe/composer.hpp>
 #include <maya/widget/xibe/look.hpp>
 #include <maya/widget/xibe/rows.hpp>
 #include <maya/widget/xibe/report.hpp>
 #include <maya/widget/xibe/run_transcript.hpp>
+#include <maya/widget/xibe/status_bar.hpp>
 #include <maya/widget/xibe/turn_lines.hpp>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -121,6 +125,36 @@ TEST_CASE("shapes: switching never moves a row") {
     CHECK(shape_index("no-such-shape") == 0);   // an unknown name falls back
     CHECK(kShapes[shape_index("gui")].name == "fill");     // fill's old name
     CHECK(kShapes[shape_index("retro")].name == "stroke");  // retired line styles
+}
+
+TEST_CASE("dense: a panel loses its edges, never its last lines") {
+    // A box with only its side borders was clipped as if it had all four, so
+    // the last two lines of an edgeless card painted blank.
+    using namespace look;
+    AgentTimelineEvent ev;
+    ev.name = "Read"; ev.detail = "a.py"; ev.status = AgentEventStatus::Done;
+    ev.body.kind = ToolBodyPreview::Kind::CodeBlock;
+    ev.body.text = "one\ntwo\nthree\nfour";
+    const auto card = [&] {
+        AgentTimeline::Config cfg;
+        cfg.events.push_back(ev);
+        return lines_of(render_to_string(AgentTimeline{std::move(cfg)}.build(), 60));
+    };
+    for (const auto& s : kShapes) {
+        set_shape(s.name);
+        const auto roomy = card();
+        set_shape(s.name, true);
+        const auto dense = card();
+        CHECK_MESSAGE(dense.size() <= roomy.size(), s.name);
+        for (const char* word : {"one", "two", "three", "four"})
+            CHECK_MESSAGE(std::ranges::any_of(dense, [&](const auto& l) { return l.find(word) != std::string::npos; }),
+                          s.name << ": " << word);
+    }
+    set_shape("fill", true);
+    CHECK(StatusBar::rows() == 1);
+    CHECK(Composer::chrome_rows() == 1);
+    set_shape("");
+    CHECK(!dense());
 }
 
 TEST_CASE("RunTranscript: plain words only off a colour tty") {

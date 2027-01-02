@@ -383,17 +383,25 @@ inline std::atomic<std::uint8_t>& shape_slot() noexcept {
 namespace detail {
 inline int& shape_override() noexcept { thread_local int o = -1; return o; }
 }
-[[nodiscard]] inline std::uint8_t shape_id() noexcept;
-[[nodiscard]] inline const Shape& shape() noexcept {
-    const int o = detail::shape_override();
-    const auto i = o >= 0 ? static_cast<std::uint8_t>(o)
-                          : detail::shape_slot().load(std::memory_order_relaxed);
-    return kShapes[i < kShapeCount ? i : 0];
-}
+// Set in a shape id when the layout is dense (see dense()). Part of the id, so
+// everything that captures or keys on the shape covers it too.
+inline constexpr std::uint8_t kDenseBit = 0x80;
 [[nodiscard]] inline std::uint8_t shape_id() noexcept {
     const int o = detail::shape_override();
     return o >= 0 ? static_cast<std::uint8_t>(o)
                   : detail::shape_slot().load(std::memory_order_relaxed);
+}
+[[nodiscard]] inline const Shape& shape() noexcept {
+    const std::size_t i = shape_id() & static_cast<std::uint8_t>(~kDenseBit);
+    return kShapes[i < kShapeCount ? i : 0];
+}
+// Fewer rows, same content: a prompt is its text with no title row, panels
+// lose their top and bottom edge, and the composer and status bar their
+// spare rows. Unlike the shapes, it does change heights.
+[[nodiscard]] inline bool dense() noexcept { return (shape_id() & kDenseBit) != 0; }
+// The sides a filled panel draws.
+[[nodiscard]] inline BorderSides card_sides() noexcept {
+    return {.top = !dense(), .right = true, .bottom = !dense(), .left = true};
 }
 struct ShapeScope {
     int prev;
@@ -415,12 +423,12 @@ struct ShapeScope {
         if (kShapes[i].name == name) return i;
     return 0;
 }
-inline void set_shape(std::string_view name) noexcept {
+inline void set_shape(std::string_view name, bool dense = false) noexcept {
     // Forward-only by construction: every deferred build captures the shape
     // it was created under (ShapeScope) and keys its cache by it, so turns
     // already built -- and the rows they put in scrollback -- keep their
     // shape, and only what is built from now on uses the new one.
-    detail::shape_slot().store(static_cast<std::uint8_t>(shape_index(name)),
+    detail::shape_slot().store(static_cast<std::uint8_t>(shape_index(name) | (dense ? kDenseBit : 0)),
                                std::memory_order_relaxed);
 }
 // Does this shape draw filled panels instead of lines? Widgets that have a

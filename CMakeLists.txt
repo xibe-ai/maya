@@ -232,6 +232,7 @@ set(MAYA_LIB_SOURCES
     src/terminal/scrollback.cpp
     src/terminal/input.cpp
     src/terminal/writer.cpp
+    src/terminal/job_control.cpp
     src/terminal/shared_tty_win32.cpp   # (empty off Windows)
     src/layout/yoga.cpp
     src/render/canvas.cpp

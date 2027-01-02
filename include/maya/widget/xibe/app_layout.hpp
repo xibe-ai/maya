@@ -73,6 +73,8 @@ public:
         // scrollback (and never repainted). 0: no cap past the column.
         int                   viewport_rows = 0;
         Composer::Config      composer;
+        // Leave the composer out: a prompt that takes the keys needs its rows.
+        bool                  composer_hidden = false;
         StatusBar::Config     status_bar;
 
         // Overlay slot — nullopt collapses cleanly to just the base.
@@ -114,7 +116,8 @@ public:
         // The min_height + padding below are the only outer flex
         // properties this widget owns.
         const int term_h = available_height();
-        auto composer   = Composer{cfg_.composer}.build();
+        auto composer   = cfg_.composer_hidden ? Element{nothing()}
+                                               : Composer{cfg_.composer}.build();
         auto status_bar = StatusBar{cfg_.status_bar}.build();
         auto base = (vstack()
             .min_height(Dimension::fixed(term_h))

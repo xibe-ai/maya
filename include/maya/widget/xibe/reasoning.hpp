@@ -367,7 +367,7 @@ private:
             // One empty row between the reasoning and its meter, so the
             // chip sits apart from the text instead of looking like the
             // next line of it.
-            rows.push_back(Element{TextElement{}});
+            if (!look::dense()) rows.push_back(Element{TextElement{}});
             rows.push_back(build_header());
         } else {
             rows.push_back(build_header());
@@ -386,6 +386,7 @@ private:
             box.layout.padding = Edges<int>{0, 1, 0, 1};
             box.border = BorderConfig{
                 .style  = BorderStyle::Card,
+                .sides  = look::card_sides(),
                 .colors = BorderColors::uniform(cfg_.accent),
             };
         } else if (cfg_.boxed) {

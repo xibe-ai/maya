@@ -226,8 +226,7 @@ PrintFrame render_one_shot(const Element& root, int width, StylePool& pool,
                 // the frame fits the viewport.
                 auto proof = arm.check_scrollback(st.canvas_, term_h.value());
                 if (!proof) {
-                    const int prev_rows = arm.rows();
-                    const int overflow  = prev_rows - term_h.value();
+                    const int overflow  = arm.scrolled_off(term_h.value());
                     auto marker = arm.scrollback_marker(overflow);
                     auto committed = std::move(arm).commit(marker);
                     return std::move(committed).demote_to_stale();

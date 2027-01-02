@@ -24,7 +24,7 @@ void Device::finalize_inline_frame() noexcept {
 // on screen) erases its visible rows and becomes a Fresh frame that knows
 // what is already in scrollback; any other state just finalizes, exactly as
 // before. Never Sealed: the frame has to paint again after the child.
-void Device::release_inline_frame() noexcept {
+void Device::release_inline_frame(bool erase) noexcept {
     if (!inline_terminal_) return;
     using namespace inline_frame;
     std::string buf;
@@ -36,7 +36,9 @@ void Device::release_inline_frame() noexcept {
         finalize_inline_frame();
         return;
     }
-    write_inline_bytes_(buf);
+    // Not erasing: the cursor is no longer where the frame left it, and the
+    // rows above it are someone else's.
+    if (erase) write_inline_bytes_(buf);
 }
 
 void Device::write_inline_bytes_(const std::string& buf) noexcept {

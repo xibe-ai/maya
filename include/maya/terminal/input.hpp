@@ -161,11 +161,16 @@ struct ResizeEvent {
     Rows    height;
 };
 
+// The terminal is gone (its window closed, the connection dropped). The last
+// event there is: a program that takes it saves what it must and quits; for one
+// that doesn't, the host ends the run.
+struct ClosedEvent {};
+
 // ============================================================================
 // Event - the unified event variant
 // ============================================================================
 
-using Event = std::variant<KeyEvent, MouseEvent, PasteEvent, FocusEvent, ResizeEvent>;
+using Event = std::variant<KeyEvent, MouseEvent, PasteEvent, FocusEvent, ResizeEvent, ClosedEvent>;
 
 // ============================================================================
 // InputParser - stateful FSM for converting raw bytes to events

@@ -350,6 +350,14 @@ public:
     /// overflowed then shrank (its top stays in scrollback, the screen below
     /// its new bottom is blank). 0 before the first paint.
     [[nodiscard]] int      screen_rows()      const noexcept { return screen_rows_; }
+    /// Rows of the last frame that are in native scrollback, on a screen
+    /// `term_h` tall. NOT max(0, prev_rows - term_h): that is too few once an
+    /// overflowed frame has shrunk, and a row counted as on screen that isn't
+    /// puts every row below it one off.
+    [[nodiscard]] int      scrolled_off(int term_h) const noexcept {
+        const int on_screen = screen_rows_ > 0 ? std::min(screen_rows_, term_h) : term_h;
+        return std::max(0, prev_rows_ - on_screen);
+    }
     /// Rows ABOVE the resting row (last wire row) where the hardware-
     /// caret epilogue left the physical cursor (0 = classic parked
     /// position). See the epilogue in compose_inline_frame_impl.

@@ -36,6 +36,7 @@
 #include "../maya.hpp"            // an app needs the whole view layer: one include
 #include "../element/element.hpp"
 #include "../terminal/input.hpp"
+#include "../terminal/job_control.hpp"
 #include "../device.hpp"
 #include "../screen.hpp"
 
@@ -117,6 +118,10 @@ public:
         if (!reg) { cx.stop(70); return; }        // no input: nothing to drive us
         input_reg_.emplace(std::move(*reg));
         cx_ = ctx_ref{&cx};
+        job_.emplace();
+        if (job_->handle() != platform::invalid_handle)
+            if (auto jr = cx.watch(job_->handle(), jaal::interest::read, kJob))
+                job_reg_.emplace(std::move(*jr));
         const auto sz = term_.size();
         (void)cx.emit(ResizeEvent{sz.width, sz.height});
     }
@@ -131,13 +136,14 @@ public:
             if (term_.flush()) watch_output(false);
             return;
         }
+        if (r.token == kJob) { on_job_signal(cx); return; }
         if (r.token != kInput) return;
-        if (r.hangup) { cx.stop(0); return; }     // the terminal went away
+        if (r.hangup) { closed(cx, 0); return; }     // the terminal went away
         // Leftovers from the last read first: a navigation key ended that
         // batch early so its frame could be drawn (see below).
         const bool resuming = !held_.empty();
         std::vector<Event> events = std::exchange(held_, {});
-        if (auto fresh = term_.read(); !fresh) { cx.stop(70); return; }
+        if (auto fresh = term_.read(); !fresh) { closed(cx, 70); return; }
         else events.insert(events.end(), std::make_move_iterator(fresh->begin()),
                            std::make_move_iterator(fresh->end()));
         // The terminal's colours changed (a reply to the screen's re-ask):
@@ -210,6 +216,31 @@ public:
     template <class Cx>
     void on_signal(Cx& cx, jaal::sig s) {
         if (s != jaal::sig::resize) return;
+        resized(cx);
+    }
+
+    // The terminal is gone. The program hears it first, so it can save; one
+    // that doesn't take the event has nothing to add, and the run ends.
+    template <class Cx>
+    void closed(Cx& cx, int code) {
+        input_reg_.reset();                       // a dead handle stays ready
+        if (cx.emit(ClosedEvent{}) == 0) cx.stop(code);
+    }
+
+    // Stopped or continued from outside (terminal/job_control.hpp).
+    template <class Cx>
+    void on_job_signal(Cx& cx) {
+        switch (job_->take()) {
+            case JobControl::Event::none:    return;
+            case JobControl::Event::stop:    term_.suspend([this] { job_->stop_process(); }); break;
+            case JobControl::Event::resumed: term_.resumed(); break;
+        }
+        (void)job_->take();                       // the continue that got us here
+        resized(cx);                              // a stopped job misses SIGWINCH
+    }
+
+    template <class Cx>
+    void resized(Cx& cx) {
         term_.on_resize();
         const auto sz = term_.size();
         (void)cx.emit(ResizeEvent{sz.width, sz.height});
@@ -414,12 +445,17 @@ public:
     template <class M>
     std::optional<M> handle(Suspend<M> s) {
         if (!s.run) return std::nullopt;
+        if (job_) job_->yield(true);
         M out = term_.suspend([&] { return s.run(); });
+        if (job_) job_->yield(false);
         dirty_ = true;                            // repaint over what the child left
         return out;
     }
 
-    void release() { output_reg_.reset(); input_reg_.reset(); cx_ = ctx_ref{}; }
+    void release() {
+        output_reg_.reset(); input_reg_.reset(); job_reg_.reset(); job_.reset();
+        cx_ = ctx_ref{};
+    }
 
 private:
     static constexpr std::uint64_t kInput = 1;
@@ -499,6 +535,9 @@ private:
     std::optional<jaal::platform::native_reactor::registration> input_reg_;
     std::optional<jaal::platform::native_reactor::registration> output_reg_;   // only while output is pending
     static constexpr std::uint64_t                            kOutput = 2;
+    static constexpr std::uint64_t                            kJob    = 3;
+    std::optional<JobControl>                                 job_;
+    std::optional<jaal::platform::native_reactor::registration> job_reg_;
     bool                                                      dirty_ = true;
     std::vector<Event>                                        held_;   // input after a navigation key, awaiting its frame
     std::optional<clock::time_point>                          escape_since_;   // input ended mid-sequence at

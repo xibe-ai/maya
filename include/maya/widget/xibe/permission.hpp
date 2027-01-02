@@ -45,6 +45,8 @@ public:
         // Optional muted line under the description, e.g. what the command
         // can reach.
         std::string note;
+        // No spacer rows and a tighter key row, for a screen with no room.
+        bool compact = false;
     };
 
     explicit Permission(Config cfg) : cfg_(std::move(cfg)) {}
@@ -89,8 +91,11 @@ public:
 
         // What will happen: the command / path, syntax-coloured when we know
         // the language, each line behind a muted `$` or `│` gutter.
+        const auto spacer = [&] {
+            if (!cfg_.compact) rows.push_back(Element{TextElement{.content = ""}});
+        };
         if (!cfg_.description.empty()) {
-            rows.push_back(Element{TextElement{.content = ""}});
+            spacer();
             const bool shell = cfg_.lang == "sh";
             const auto syn = cfg_.lang.empty()
                 ? std::vector<std::vector<StyledRun>>{}
@@ -132,15 +137,14 @@ public:
         }
 
         if (!cfg_.note.empty()) {
-            rows.push_back(Element{TextElement{.content = ""}});
+            spacer();
             rows.push_back(Element{TextElement{
                 .content = "  " + cfg_.note,
                 .style = Style{}.with_fg(Color::slot(ThemeSlot::Muted)),
             }});
         }
 
-        // Spacer
-        rows.push_back(Element{TextElement{.content = ""}});
+        spacer();
 
         // Key hints as keycaps:  y  allow    n  deny    a  always allow
         {
@@ -152,7 +156,7 @@ public:
                 content += std::string{" "} + key + " ";
                 runs.push_back(StyledRun{off, content.size() - off, chip(c)});
                 off = content.size();
-                std::string rest = std::string{" "} + label + "    ";
+                std::string rest = std::string{" "} + label + (cfg_.compact ? "  " : "    ");
                 content += rest;
                 runs.push_back(StyledRun{off, rest.size(), label_st});
             };
@@ -160,11 +164,12 @@ public:
             add_hint("y", "allow", Color::slot(ThemeSlot::Success));
             add_hint("n", "deny", Color::slot(ThemeSlot::Error));
             if (cfg_.show_always_allow)
-                add_hint("a", "always allow", Color::slot(ThemeSlot::Info));
+                add_hint("a", cfg_.compact ? "always" : "always allow", Color::slot(ThemeSlot::Info));
 
             rows.push_back(Element{TextElement{
                 .content = std::move(content), .style = {},
-                .wrap = TextWrap::NoWrap, .runs = std::move(runs),
+                .wrap = cfg_.compact ? TextWrap::Wrap : TextWrap::NoWrap,
+                .runs = std::move(runs),
             }});
         }
 

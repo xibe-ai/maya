@@ -405,8 +405,8 @@ compose_inline_frame_impl(const Canvas& canvas,
 
     const uint64_t* cells = canvas.cells();
     const int prev_rows       = state.prev_rows_;
-    const int prev_on_screen  = std::min(prev_rows, term_h);
-    const int updatable_start = prev_rows - prev_on_screen;
+    const int updatable_start = state.scrolled_off(term_h);
+    const int prev_on_screen  = prev_rows - updatable_start;
     const int common          = std::min(content_rows, prev_rows);
 
     const std::size_t need_prev = safe_cells(prev_rows, W);
@@ -432,6 +432,10 @@ compose_inline_frame_impl(const Canvas& canvas,
             }
         }
     }
+    // A frame that only lost rows at the bottom has no changed row, but the
+    // shrink path below still starts from its new last one.
+    if (content_rows < prev_rows)
+        first_changed = std::min(first_changed, std::max(0, content_rows - 1));
 
     // hide_cursor (DECTCEM ?25l) is RE-ASSERTED on every render call,
     // BEFORE the no-op early-return below, not latched. Inline mode

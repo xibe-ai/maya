@@ -67,6 +67,9 @@ widget/xibe/markdown/render/syntax_highlight.cpp: atomic thread_local
 # running on whichever thread crashed, restores the console once. The flag it
 # claims with exchange() is the whole protocol; nothing else is shared.
 terminal/shared_tty_win32.cpp: atomic
+# SIGTSTP / SIGCONT: the one value a signal handler reads (which pipe to write).
+# A lock-free atomic is what the standard allows there.
+terminal/job_control.cpp: atomic
 
 # ── P3. The markdown async result slot ───────────────────────────────────
 # The big-document parse runs on maya::exec (jaal's pool under maya::run, so

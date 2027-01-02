@@ -31,7 +31,7 @@ namespace maya {
 /// Everything the terminal sends a program. Same type as maya::Event.
 using terminal_events = Event;
 static_assert(std::is_same_v<terminal_events,
-                             std::variant<KeyEvent, MouseEvent, PasteEvent, FocusEvent, ResizeEvent>>);
+                             std::variant<KeyEvent, MouseEvent, PasteEvent, FocusEvent, ResizeEvent, ClosedEvent>>);
 
 /// A jaal program that maya can draw: it has a view() returning an Element.
 template <class P>
@@ -40,7 +40,8 @@ concept Program = jaal::Program<P> && jaal::Viewable<P, Element>;
 namespace host_detail {
 template <class E> inline constexpr bool sent_by_terminal =
     std::is_same_v<E, KeyEvent> || std::is_same_v<E, MouseEvent> || std::is_same_v<E, PasteEvent>
-    || std::is_same_v<E, FocusEvent> || std::is_same_v<E, ResizeEvent> || std::is_same_v<E, jaal::sig>;
+    || std::is_same_v<E, FocusEvent> || std::is_same_v<E, ResizeEvent> || std::is_same_v<E, ClosedEvent>
+    || std::is_same_v<E, jaal::sig>;
 template <class E> inline constexpr bool all_sent_by_terminal = sent_by_terminal<E>;
 template <class... Es>
 inline constexpr bool all_sent_by_terminal<std::variant<Es...>> = (sent_by_terminal<Es> && ...);
@@ -57,7 +58,7 @@ consteval void check_program() {
             static_assert(host_detail::all_sent_by_terminal<typename P::Event>,
                 "maya: P::Event lists input the terminal never sends. A terminal "
                 "program takes KeyEvent, MouseEvent, PasteEvent, FocusEvent, "
-                "ResizeEvent and jaal::sig.");
+                "ResizeEvent, ClosedEvent and jaal::sig.");
     }
 }
 

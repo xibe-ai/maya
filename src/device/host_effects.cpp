@@ -197,9 +197,6 @@ void Device::emit_host_sequence(std::string_view sequence) {
 // mirror that here.
 void Device::suspend(const std::function<void()>& fn) {
     if (!fn) return;
-    static constexpr std::string_view kMouseOn      = "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1007h";
-    static constexpr std::string_view kMouseOnHover = "\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?1007h";
-    static constexpr std::string_view kMouseOff = "\x1b[?1007l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 
     // Flush any residue the writer is still holding — those bytes belong
     // to the pre-suspend frame and must not interleave with the child's
@@ -223,6 +220,18 @@ void Device::suspend(const std::function<void()>& fn) {
     // and keeps a Fresh frame that knows which rows are already in native
     // scrollback, so the repaint after the child does not print them again.
     release_inline_frame();
+    hand_over(fn);
+}
+
+void Device::resumed() {
+    release_inline_frame(/*erase=*/false);
+    hand_over([] {});
+}
+
+void Device::hand_over(const std::function<void()>& fn) {
+    static constexpr std::string_view kMouseOn      = "\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[?1007h";
+    static constexpr std::string_view kMouseOnHover = "\x1b[?1000h\x1b[?1003h\x1b[?1006h\x1b[?1007h";
+    static constexpr std::string_view kMouseOff = "\x1b[?1007l\x1b[?1006l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 
     // (the child draws its own cursor: ours gives the shape back)
     if (fs_caret_shape_wire_ != 0 && output_handle_ != platform::invalid_handle) {
