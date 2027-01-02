@@ -261,8 +261,11 @@ public:
         : cfg_sp_(std::make_shared<const Config>(std::move(c))) {}
 
     /// Rows the box adds around its input lines: the frame's two edges, the
-    /// rule (a blank row on fill) and the meta row.
-    [[nodiscard]] static int chrome_rows() noexcept { return 4; }
+    /// rule (a blank row on fill) and the meta row. Dense drops the rule, and
+    /// on fill the two edges.
+    [[nodiscard]] static int chrome_rows() noexcept {
+        return !look::dense() ? 4 : look::filled() ? 1 : 3;
+    }
 
     operator Element() const { return build(); }
 
@@ -280,7 +283,8 @@ public:
                           || cfg_sp_->state == State::ExecutingTool);
         if (!cfg_sp_->cache_id.empty() && active) {
             ComponentElement comp;
-            comp.hash_id = cfg_sp_->cache_id;
+            comp.hash_id = CacheIdBuilder{}.add(cfg_sp_->cache_id.hash())
+                               .add(static_cast<std::uint64_t>(look::shape_id())).build();
             // Capture the shared config by ref-bump. The old code copied
             // the whole Config (text string included) into the closure on
             // EVERY build() call — a per-frame deep copy paid even on a
@@ -849,9 +853,10 @@ public:
             .line_style = Style{}.with_fg(box_color).with_dim(),
         }}.build() | padding(0, 1, 0, 3)).build();
 
-        auto box = v(inner, std::move(rule), std::move(hint_element))
-                   | border(look::shape().composer)
-                   | bcolor(box_color)
+        const bool edgeless = look::dense() && look::filled();
+        auto box = vstack()
+                   .border(look::shape().composer, box_color)
+                   .border_sides(edgeless ? look::card_sides() : BorderSides::all())
                    // The box sits ON the canvas, so it carries the canvas
                    // colour. Without this it states a border and a border
                    // colour but no background, so every cell the box owns —
@@ -862,10 +867,11 @@ public:
                    //
                    // Under `native` this resolves to default_color() and
                    // nothing is stated, which is exactly what it replaces.
-                   | bgc(theme::live().background);
+                   .bg(theme::live().background);
 
-        if (line_count > 1) {
-            box = std::move(box) | btext(
+        // The caption sits in the bottom edge.
+        if (line_count > 1 && !edgeless) {
+            box = std::move(box).border_text(
                 " " + std::to_string(line_count) + " lines ",
                 BorderTextPos::Bottom, BorderTextAlign::End);
         }
@@ -880,7 +886,11 @@ public:
         // a terminal resize forces a relayout). Width-fill stays
         // intact because AppLayout's column applies the parent's
         // default cross-axis Stretch.
-        return box.build();
+        std::vector<Element> rows;
+        rows.push_back(inner);
+        if (!look::dense()) rows.push_back(std::move(rule));
+        rows.push_back(std::move(hint_element));
+        return std::move(box)(std::move(rows));
     }
 
 private:

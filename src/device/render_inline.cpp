@@ -629,9 +629,8 @@ auto Device::render_inline(const Element& root, int w) -> Status {
                     // has_deferred_frame() true, so the loop must come
                     // back and paint. No latch to set here, and none to
                     // forget.
-                    const int prev_rows = arm.rows();
-                    if (prev_rows > term_h.value()) {
-                        const int overflow = prev_rows - term_h.value();
+                    const int overflow = arm.scrolled_off(term_h.value());
+                    if (overflow > 0) {
                         auto marker = arm.scrollback_marker(overflow);
                         auto committed = std::move(arm).commit(marker);
                         return std::move(committed).demote_to_stale();
@@ -644,8 +643,7 @@ auto Device::render_inline(const Element& root, int w) -> Status {
                     // Committed prefix SHIFTED. Same recovery as before:
                     // commit off-viewport + soft-repaint (case B), no
                     // scrollback wipe.
-                    const int prev_rows = arm.rows();
-                    const int overflow  = prev_rows - term_h.value();
+                    const int overflow  = arm.scrolled_off(term_h.value());
 #ifndef NDEBUG
                     // Debug-only invariant tripwire, now OPT-IN via
                     // MAYA_GATE_ABORT=1. A shifted committed prefix is
@@ -669,7 +667,7 @@ auto Device::render_inline(const Element& root, int w) -> Status {
                             "the [gate] dump above. Unset "
                             "MAYA_GATE_ABORT to soft-recover "
                             "instead.\n",
-                            prev_rows, term_h.value(), overflow);
+                            arm.rows(), term_h.value(), overflow);
                         std::fflush(stderr);
                         std::abort();
                     }
@@ -699,9 +697,8 @@ auto Device::render_inline(const Element& root, int w) -> Status {
                     // on screen and rewritable, so a plain demote-to-
                     // Stale (case B) repaints in place. Either way,
                     // NON-destructive: no \x1b[3J wipe.
-                    const int prev_rows = arm.rows();
-                    if (prev_rows > term_h.value()) {
-                        const int overflow = prev_rows - term_h.value();
+                    const int overflow = arm.scrolled_off(term_h.value());
+                    if (overflow > 0) {
                         auto marker = arm.scrollback_marker(overflow);
                         auto committed = std::move(arm).commit(marker);
                         return std::move(committed).demote_to_stale();

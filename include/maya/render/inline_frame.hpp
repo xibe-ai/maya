@@ -317,6 +317,8 @@ public:
     }
     /// Rows of this frame physically on screen (see InlineFrameState).
     [[nodiscard]] int screen_rows() const noexcept { return state_.screen_rows(); }
+    /// Rows of this frame in native scrollback (see InlineFrameState).
+    [[nodiscard]] int scrolled_off(int term_h) const noexcept { return state_.scrolled_off(term_h); }
 
     /// Hand the screen to a child process. Appends to `out` the bytes that
     /// erase this frame's on-screen rows and restore the terminal modes it

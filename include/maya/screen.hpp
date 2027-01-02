@@ -256,6 +256,9 @@ public:
         }
     }
 
+    /// Continued after a stop that gave no warning: take the terminal back.
+    void resumed() { invalidate(); rt_->resumed(); }
+
     [[nodiscard]] bool is_inline() const noexcept { return rt_->is_inline(); }
     [[nodiscard]] const Theme& theme() const noexcept { return rt_->theme(); }
 

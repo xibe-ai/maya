@@ -417,11 +417,12 @@ std::optional<ScrollbackProof> check_scrollback(
     const InlineFrameState& state, const Canvas& canvas, int term_h) noexcept
 {
     const int prev_rows = state.prev_rows_;
+    const int overflow  = state.scrolled_off(term_h);
     // Frame fits the viewport: nothing overflowed, no committed prefix
     // exists, the obligation is vacuously discharged. Issue a vacuous
     // proof (state_ nullptr, overflow_ 0) so render's signature stays
     // uniform without the caller distinguishing the two cases.
-    if (prev_rows <= term_h) {
+    if (overflow <= 0) {
         return ScrollbackProof{nullptr, 0, /*valid=*/true};
     }
     // Overflowed: the top `overflow` rows have scrolled off and are
@@ -463,7 +464,6 @@ std::optional<ScrollbackProof> check_scrollback(
     // the full memcmp. Those are exactly the frames where a prefix row
     // ABOVE the window could change without touching the window, and
     // they are rare (once per settle/fold, never in steady streaming).
-    const int overflow = prev_rows - term_h;
     constexpr int kGateWindow = 256;
     // content_rows for THIS frame = the canvas's painted height. A
     // monotone grow means the new frame is at least as tall as the

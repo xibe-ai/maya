@@ -396,6 +396,11 @@ public:
     // against whatever the fds currently are.
     void suspend(const std::function<void()>& fn);
 
+    // We were stopped without warning (SIGSTOP) and continued: the shell has
+    // had the terminal since. Take raw mode and our modes back, and draw the
+    // next frame below whatever is there now.
+    void resumed();
+
     // Row count of the last composed inline frame (0 in fullscreen mode
     // or before the first render). Callers can use this as a cheap proxy
     // for tree height when deciding to virtualize. Returns 0 in any
@@ -440,7 +445,7 @@ public:
     // SAFETY: the `rows` argument is a MEASURED debt from the host's
     // ScrollbackLedger::harvest() (paint-recorded rows) OR a legacy
     // host guess. The actual rows committed are
-    // `min(rows, max(0, prev_rows - term_h))` — only rows that have
+    // `min(rows, scrolled_off)` — only rows that have
     // PROVABLY overflowed the current shadow's viewport are ever removed
     // from prev_cells. A caller that over-claims is clamped to the safe
     // value rather than corrupting prev_cells alignment.
@@ -483,7 +488,7 @@ public:
             &in_coherence_);
         if (!s) return;
         const int term_h = std::max(1, size_.height.raw());
-        const int safe_max = std::max(0, s->rows() - term_h);
+        const int safe_max = s->scrolled_off(term_h);
         const int safe_rows = std::min(rows, safe_max);
         if (rows > safe_max) {
             // Host over-claimed against the current shadow: a stale debt.
@@ -524,14 +529,14 @@ public:
     }
 
     // Commit every prev-frame row that has provably already overflowed
-    // the viewport — i.e. `max(0, prev_rows - term_h)` rows.
+    // the viewport — i.e. `scrolled_off(term_h)` rows.
     void commit_inline_overflow() noexcept {
         if (!is_inline()) return;
         auto* s = std::get_if<inline_frame::InlineFrame<inline_frame::Synced>>(
             &in_coherence_);
         if (!s) return;
         const int term_h = std::max(1, size_.height.raw());
-        const int overflow_rows = s->rows() - term_h;
+        const int overflow_rows = s->scrolled_off(term_h);
         if (overflow_rows <= 0) return;
         in_coherence_ = std::move(*s).commit(s->scrollback_marker(overflow_rows));
         // Same structural-event rule as commit_inline_prefix above:
@@ -750,7 +755,8 @@ public:
     // Suspend's version of finalize_inline_frame: erase the frame's on-screen
     // rows for the child and keep a Fresh frame that resumes below the rows
     // already in scrollback. See Device::suspend.
-    void release_inline_frame() noexcept;
+    void release_inline_frame(bool erase = true) noexcept;
+    void hand_over(const std::function<void()>& fn);
     void write_inline_bytes_(const std::string& buf) noexcept;
 
     // Move-only

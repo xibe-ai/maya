@@ -715,7 +715,97 @@ static void test_midscreen_ghost_recovery_shrink() {
     close(rfd);
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// 7. An overflowed frame that shrinks leaves fewer than term_h of its rows on
+//    screen. Rows counted as on screen that had scrolled off put the next
+//    diff one row out: text from the old frame stayed beside the new.
+//    Whatever heights and edits a frame goes through, the screen must show
+//    the last rows of the canvas and nothing else.
+// ─────────────────────────────────────────────────────────────────────────
+static void test_screen_is_the_canvas_tail() {
+    std::println("--- test_screen_is_the_canvas_tail ---");
+    const int W = 40, TERM_H = 10;
+    unsigned seed = 1;
+    const auto roll = [&](int n) {
+        seed = seed * 1103515245u + 12345u;
+        return static_cast<int>((seed >> 16) % static_cast<unsigned>(n));
+    };
+    const auto trim = [](std::string s) {
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        return s;
+    };
+    int bad = 0;
+    std::string first;
+    for (int run = 0; run < 300; ++run) {
+        StylePool pool;
+        auto [writer, rfd] = make_pipe_writer();
+        TermEmu emu(W, TERM_H);
+        std::vector<std::string> rows;
+        // A few texts, so a row often equals its neighbour's old content: only
+        // then does a diff that is one row out skip something it must erase.
+        const char* const texts[] = {"a", "a   b", "cc", "a   b      long", "cc  |       |"};
+        const auto fill = [&](int from, int count) {
+            rows.resize(static_cast<std::size_t>(from));
+            while (static_cast<int>(rows.size()) < count) rows.emplace_back(texts[roll(5)]);
+        };
+        const auto canvas = [&] {
+            Canvas c(W, static_cast<int>(rows.size()) + 4, &pool);
+            const auto sid = pool.intern(Style{});
+            for (std::size_t y = 0; y < rows.size(); ++y)
+                c.write_text(0, static_cast<int>(y), rows[y], sid);
+            return c;
+        };
+        fill(0, 2 + roll(20));
+        Canvas c0 = canvas();
+        auto synced = drive_to_synced(emu, pool, writer, rfd, c0, TERM_H);
+        for (int step = 0; synced && step < 12; ++step) {
+            const int have = static_cast<int>(rows.size());
+            const int next = std::max(1, have + roll(9) - 4);
+            fill(roll(std::min(have, next) + 1), next);
+            Canvas c = canvas();
+            // The host may hand over what has scrolled off before it paints.
+            if (roll(4) == 0)
+                if (const int off = synced->scrolled_off(TERM_H); off > 0) {
+                    const auto marker = synced->scrollback_marker(off);
+                    synced = std::move(*synced).commit(marker);
+                }
+            const auto keep = [&](RenderOutcome o) {
+                emu.feed(read_fd(rfd));
+                synced.reset();
+                if (auto* s = std::get_if<InlineFrame<Synced>>(&o)) synced = std::move(*s);
+            };
+            auto wit   = synced->verify();
+            auto proof = synced->check_scrollback(c, TERM_H);
+            if (wit && proof) {
+                keep(std::move(*synced).render(c, content_rows(c), term_rows_for_test(TERM_H), pool,
+                                               writer, *std::move(wit), *std::move(proof), false));
+            } else {
+                const auto marker = synced->scrollback_marker(synced->scrolled_off(TERM_H));
+                auto stale = std::move(*synced).commit(marker).demote_to_stale();
+                keep(std::move(stale).render(c, content_rows(c), term_rows_for_test(TERM_H), pool,
+                                             writer, false));
+            }
+            if (!synced) break;
+            int last = TERM_H - 1;
+            while (last > 0 && trim(emu.line(last)).empty()) --last;
+            const int shown = synced->screen_rows();
+            for (int i = 0; i < shown; ++i) {
+                const std::string want = rows[rows.size() - 1 - static_cast<std::size_t>(i)];
+                const std::string got  = last - i >= 0 ? trim(emu.line(last - i)) : "(off screen)";
+                if (got == want) continue;
+                if (bad++ == 0)
+                    first = "run " + std::to_string(run) + " step " + std::to_string(step)
+                          + ": want |" + want + "| got |" + got + "|";
+                break;
+            }
+        }
+        close(rfd);
+    }
+    expect(bad == 0, std::to_string(bad) + " frames left the screen wrong; " + first);
+}
+
 int main() {
+    test_screen_is_the_canvas_tail();
     test_startup_oversized_ordering();
     test_recommit_via_empty_prefix_strands();
     test_hardreset_wipe_makes_oversized_safe();

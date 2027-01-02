@@ -136,7 +136,8 @@ public:
 
         // The user wrote this turn (a prompt), as opposed to the agent or a
         // synthetic note. Filled shapes draw it as its own panel; framed
-        // shapes don't use it.
+        // shapes don't use it. In a dense layout a prompt with no `label` has
+        // no header row: its glyph leads the text, its meta ends the line.
         bool                  from_user = false;
 
         // The body's own cards say what this turn is: no header row, but
@@ -184,12 +185,12 @@ public:
         // turn with a header starts with that header, not a panel; an
         // error banner closes the turn under its body.
         [[nodiscard]] bool opens_with_panel() const noexcept {
-            if (from_user) return true;
+            if (from_user) return !look::dense();
             if (!bare && !continuation) return false;
             return !body.empty() && slot_panel_top(body.front());
         }
         [[nodiscard]] bool closes_with_panel() const noexcept {
-            if (from_user) return true;
+            if (from_user) return !look::dense();
             if (!error.empty()) return false;
             return !body.empty() && slot_panel_bottom(body.back());
         }
@@ -318,6 +319,20 @@ private:
             return v(blank(), error_row).build();
         };
 
+        // Dense: a prompt is one block, `❯ text`, with no header above it.
+        const bool inline_head = look::dense() && cfg.from_user && !cfg.continuation
+                              && !cfg.untitled && cfg.label.empty();
+        if (inline_head) {
+            Element prompt = h(
+                text(cfg.glyph + " ", Style{}.with_fg(cfg.rail_color).with_bold()) | shrink(0.0f),
+                v(std::move(body_rows)) | grow(1.0f) | shrink(1.0f),
+                text(cfg.meta.empty() ? std::string{} : "  " + cfg.meta,
+                     Style{}.with_fg(muted)) | nowrap | shrink(0.0f)).build();
+            body_rows.clear();
+            body_rows.push_back(std::move(prompt));
+        }
+        const bool headed = !cfg.continuation && !cfg.untitled && !inline_head;
+
         // ── Filled shape (look::filled()): no rail and no indent. A user
         //    turn is its own panel (header + body on a tinted card); an
         //    agent turn is its header, then the body flush left. Rows are a
@@ -325,9 +340,9 @@ private:
         //    turn stay byte-identical within a shape.
         if (look::filled()) {
             std::vector<Element> rows;
-            if (!cfg.continuation && !cfg.untitled) {
+            if (headed) {
                 rows.push_back(header);
-                if (!cfg.from_user) rows.push_back(blank().build());
+                if (!cfg.from_user && !look::dense()) rows.push_back(blank().build());
             }
             for (auto& r : body_rows) rows.push_back(std::move(r));
             rows.push_back(error_block());
@@ -335,6 +350,7 @@ private:
                 ? maya::detail::vstack()
                       .align_self(Align::Stretch)
                       .border(BorderStyle::Card, cfg.rail_color)
+                      .border_sides(look::card_sides())
                       .padding(0, 1, 0, 1)(std::move(rows))
                 : (v(std::move(rows)) | grow(1.0f)).build();
             if (!cfg.checkpoint_above) return col;
@@ -355,14 +371,14 @@ private:
         // to ~one ideal column, char-chopping every cell. grow(1)
         // claims the rail's full main-axis budget so child components
         // see the actual canvas width.
-        Element inner = cfg.continuation || cfg.untitled
+        Element inner = !headed
             ? (v(
                 body_rows,
                 error_block()
               ) | grow(1.0f)).build()
             : (v(
                 header,
-                blank(),
+                look::dense() ? Element{nothing()} : Element{blank()},
                 body_rows,
                 error_block()
               ) | grow(1.0f)).build();

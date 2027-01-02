@@ -11,8 +11,8 @@
 // driving a real pty and squinting at bytes. With the host templated, a test
 // hands it a scripted device and asserts on the calls it makes.
 //
-// The concept is deliberately the WHOLE surface the host touches (26 calls,
-// checked below). If a host change needs a 27th, it gets added here and
+// The concept is deliberately the WHOLE surface the host touches (28 calls,
+// checked below). If a host change needs a 29th, it gets added here and
 // every fake stops compiling until it is implemented — which is the point:
 // the fake can't silently drift from the device it stands in for.
 
@@ -88,6 +88,10 @@ concept Device = requires(D d,
     { d.reset_inline(on) };   // on = also replay scrollback history
     { d.set_scrollback_replay(ScrollbackReplay{}) };
     { d.set_mouse(on) };
+
+    // ── the terminal changes hands ────────────────────────────────────────
+    { d.suspend([] {}) };     // give it to someone, run them, take it back
+    { d.resumed() };          // it was taken without asking: take it back
 };
 
 // The production device satisfies it. If this fires, Screen and the host

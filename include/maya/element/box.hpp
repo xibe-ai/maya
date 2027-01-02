@@ -191,13 +191,14 @@ struct BoxElement {
 
     /// Total horizontal space consumed by border + padding.
     [[nodiscard]] int inner_horizontal() const noexcept {
-        int b = has_border() ? 2 : 0; // 1 cell each side if border is present
+        // One cell per side that is drawn: a rail has one, not two.
+        const int b = has_border() ? border.sides.left + border.sides.right : 0;
         return layout.padding.horizontal() + b;
     }
 
     /// Total vertical space consumed by border + padding.
     [[nodiscard]] int inner_vertical() const noexcept {
-        int b = has_border() ? 2 : 0;
+        const int b = has_border() ? border.sides.top + border.sides.bottom : 0;
         return layout.padding.vertical() + b;
     }
 };

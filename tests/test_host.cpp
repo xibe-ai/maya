@@ -131,6 +131,8 @@ struct FakeDevice {
     void set_scrollback_replay(ScrollbackReplay s) { replay = std::move(s); log.push_back("set_scrollback_replay"); }
     ScrollbackReplay replay;
     void set_mouse(bool on)                     { mouse_on = on;  log.push_back("set_mouse"); }
+    template <class F> auto suspend(F&& f)      { log.push_back("suspend"); return f(); }
+    void resumed()                              { log.push_back("resumed"); }
 };
 
 static_assert(Device<FakeDevice>, "the fake must model the same surface as Screen");
@@ -327,6 +329,22 @@ KeyEvent ctrl(char c) { return KeyEvent{.key = CharKey{static_cast<char32_t>(c)}
 KeyEvent plain(char c) { return KeyEvent{.key = CharKey{static_cast<char32_t>(c)}, .mods = {}}; }
 
 } // namespace
+
+TEST_CASE("host: a closed terminal is the program's to save on, or ends the run") {
+    FakeDevice dev;
+    Host h{dev};
+    FakeCx cx;
+    h.on_ready(cx, jaal::readiness{.token = 1, .readable = true, .hangup = true});
+    CHECK(cx.emitted.size() == 1 && std::holds_alternative<ClosedEvent>(cx.emitted[0]),
+          "  a hangup must reach the program\n");
+    CHECK(cx.stopped == 0, "  a program that ignores it must still end (got %d)\n", cx.stopped.value_or(-1));
+
+    FakeCx takes;
+    takes.answer = [](const Event&) -> std::size_t { return 1; };
+    Host h2{dev};
+    h2.on_ready(takes, jaal::readiness{.token = 1, .readable = true, .hangup = true});
+    CHECK(!takes.stopped, "  a program that takes it quits by itself, after its save\n");
+}
 
 TEST_CASE("host: an unhandled ^C stops with 130, like SIGINT") {
     // Raw mode delivers ^C as a key; jaal only applies its exit rule to a

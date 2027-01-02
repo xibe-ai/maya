@@ -108,6 +108,7 @@ inline void log_input_event(std::FILE* f, const Event& ev) {
         else if constexpr (std::is_same_v<E, PasteEvent>)    std::fprintf(f, "            paste %zuB\n", e.content.size());
         else if constexpr (std::is_same_v<E, FocusEvent>)    std::fprintf(f, "            focus %d\n", e.focused ? 1 : 0);
         else if constexpr (std::is_same_v<E, ResizeEvent>)   std::fputs("            resize\n", f);
+        else if constexpr (std::is_same_v<E, ClosedEvent>)   std::fputs("            closed\n", f);
     }, ev);
 }
 } // namespace device_diag

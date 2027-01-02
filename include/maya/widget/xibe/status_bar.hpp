@@ -137,8 +137,8 @@ public:
     explicit StatusBar(Config c) : cfg_(std::move(c)) {}
 
     /// Rows the bar takes: the band between two edges on fill (soft card
-    /// edges), between two rules otherwise.
-    [[nodiscard]] static int rows() noexcept { return 3; }
+    /// edges), between two rules otherwise. Dense: the band alone.
+    [[nodiscard]] static int rows() noexcept { return look::dense() ? 1 : 3; }
 
     operator Element() const { return build(); }
 
@@ -166,12 +166,14 @@ public:
                           | height(1) | overflow(Overflow::Hidden);
             return vstack()
                 .border(BorderStyle::Card, pcolor)
+                .border_sides(look::card_sides())
                 .padding(0, 1, 0, 0)(std::move(row));
         }
         std::vector<Element> rows;
         rows.reserve(3);
-        rows.push_back(PhaseAccent{{.color = pcolor,
-                                    .position = PhaseAccent::Position::Top}}.build());
+        if (!look::dense())
+            rows.push_back(PhaseAccent{{.color = pcolor,
+                                        .position = PhaseAccent::Position::Top}}.build());
         // The middle row (activity strip or toast) is hard-locked to
         // exactly one cell tall AND clipped. A squeezed sub-widget (the
         // context gauge, phase chip, model badge, breadcrumb) can word-
@@ -186,8 +188,9 @@ public:
                             ? activity_row()
                             : toast_row())
                        | height(1) | overflow(Overflow::Hidden));
-        rows.push_back(PhaseAccent{{.color = pcolor,
-                                    .position = PhaseAccent::Position::Bottom}}.build());
+        if (!look::dense())
+            rows.push_back(PhaseAccent{{.color = pcolor,
+                                        .position = PhaseAccent::Position::Bottom}}.build());
         return v(std::move(rows)).build();
     }
 

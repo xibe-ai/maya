@@ -220,14 +220,15 @@ public:
         // inserted above already-emitted content. One extra row of
         // chrome on single-tool turns is the cost; visual stability
         // across multi-tool turns is the payoff.
-        const bool show_stats = !cfg_.stats.empty();
+        // The dense layout never has it.
+        const bool show_stats = !cfg_.stats.empty() && !look::dense();
         if (show_stats) {
             rows.push_back(stats_row());
             rows.push_back(blank());
         }
         for (std::size_t i = 0; i < cfg_.events.size(); ++i) append_event(rows, i);
         if (cfg_.footer) {
-            rows.push_back(blank());
+            if (!look::dense()) rows.push_back(blank());
             rows.push_back(footer_row(*cfg_.footer));
         }
 
@@ -337,6 +338,7 @@ private:
                 comp.hash_id = CacheIdBuilder{}
                     .add(std::string_view{"maya.timeline.filled"})
                     .add(ev.hash_id.hash())
+                    .add(static_cast<std::uint64_t>(look::shape_id()))
                     .build();
             rows.push_back(Element{std::move(comp)});
         }
@@ -438,6 +440,7 @@ private:
         out.push_back(vstack()
             .align_self(Align::Stretch)
             .border(BorderStyle::Card, chip_hue(ev.status, ev.category_color))
+            .border_sides(look::card_sides())
             .padding(0, 1, 0, 1)
             .overflow(Overflow::Hidden)(std::move(in)));
     }
