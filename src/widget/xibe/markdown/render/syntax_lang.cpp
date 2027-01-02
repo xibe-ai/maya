@@ -68,6 +68,7 @@ LangId detect_lang(std::string_view tag) {
     if (lower == "cmake")                            return LangId::CMake;
     if (lower == "dockerfile" || lower == "docker")  return LangId::Dockerfile;
     if (lower == "markdown" || lower == "md")        return LangId::Markdown;
+    if (lower == "clm")                              return LangId::Clm;
     return LangId::Unknown;
 }
 
@@ -398,6 +399,7 @@ WordClass classify_word(std::string_view word, LangId lang) {
     // so a word is always plain. Listed explicitly so -Wswitch flags any
     // future LangId that forgets to decide.
     case LangId::Diff:
+    case LangId::Clm:          // its own lexer: highlight_clm.cpp
     case LangId::Unknown:
         break;
     }
@@ -434,6 +436,7 @@ CommentStyle comment_style_for(LangId lang) {
     case LangId::R:
     case LangId::CMake:
     case LangId::Elixir:
+    case LangId::Clm:
     case LangId::Erlang:       return {nullptr, nullptr, nullptr, true};
     case LangId::PHP:          return {"//", "/*", "*/", true};
     case LangId::Perl:         return {nullptr, nullptr, nullptr, true};

@@ -246,6 +246,14 @@ class  StylePool;
 class  Canvas;
 [[nodiscard]] std::optional<ShadowWitness> verify_shadow(const InlineFrameState&) noexcept;
 
+/// What the newest rows in native scrollback say (serialize_detail::
+/// row_text_key), oldest first, and how many blank rows follow the last.
+struct HistoryTail {
+    static constexpr std::size_t kMax = 8;
+    std::vector<uint64_t> keys;
+    int                   blank_after = 0;
+};
+
 /// Persistent state for the inline (row-diff) renderer.
 ///
 /// Holds a copy of the last-rendered cell buffer so successive frames
@@ -397,6 +405,7 @@ public:
         s.history_rows_      = 0;
         s.history_width_     = 0;
         s.screen_rows_       = 0;
+        s.history_tail_      = {};
         s.row_hashes_.clear();
         // cursor_row_offset_ is deliberately PRESERVED: it describes the
         // physical terminal cursor (rows above the last frame's resting
@@ -622,6 +631,9 @@ private:
     int           history_width_    = 0;   // the width history_rows_ were painted at
     // Rows of the last frame physically on screen (see screen_rows()).
     int           screen_rows_      = 0;
+    // The newest rows committed() handed to native scrollback: where a
+    // recovery repaint has to carry on from.
+    HistoryTail   history_tail_;
     uint64_t      shadow_hash_      = static_cast<uint64_t>(-1);
     // Monotonic identity stamp for ScrollbackMarker generation-binding.
     // Starts at 0 on the initial state; every content-advancing

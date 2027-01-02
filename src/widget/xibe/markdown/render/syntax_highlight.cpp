@@ -20,6 +20,7 @@
 #include "maya/element/builder.hpp"
 #include "maya/style/style.hpp"
 #include "maya/widget/xibe/markdown.hpp"
+#include "maya/widget/xibe/markdown/highlight.hpp"
 #include "maya/widget/xibe/markdown/internal.hpp"
 
 #include <atomic>
@@ -172,6 +173,35 @@ static Element highlight_code_from(const std::string& code,
         if (byte_len == 0) return;
         runs.push_back({start, byte_len, sty});
     };
+
+    // CLM has a lexer of its own (highlight_clm.cpp). Lay its spans out as
+    // runs, the gaps between them cut at each newline so that a resumed scan
+    // yields the same runs as a whole one.
+    if (lang == LangId::Clm) {
+        out.append(code, start_i);
+        auto gap = [&](size_t from, size_t to) {
+            while (from < to) {
+                const size_t nl = code.find('\n', from);
+                const size_t end = nl < to ? nl + 1 : to;
+                emit(from, end - from, syntax::plain());
+                if (nl < to) ground_off = end;
+                from = end;
+            }
+        };
+        size_t at = start_i;
+        for (const auto& sp : syntax::highlight(std::string_view{code}.substr(start_i),
+                                                syntax::Lang::Clm)) {
+            const size_t from = start_i + sp.start;
+            gap(at, from);
+            // Control flow isn't bold in this highlighter.
+            const auto cap = sp.cap == syntax::Capture::KeywordCtrl ? syntax::Capture::Keyword
+                                                                    : sp.cap;
+            emit(from, sp.len, syntax::themes::terminal.style_for(cap));
+            at = from + sp.len;
+        }
+        gap(at, n);
+        i = n;
+    }
 
     while (i < n) {
         char ch = code[i];

@@ -41,6 +41,7 @@ Lang lang_from_tag(std::string_view tag) noexcept {
     if (is("sh") || is("bash") || is("zsh") || is("shell") || is("console"))
         return Lang::Shell;
     if (is("json") || is("jsonc") || is("json5")) return Lang::Json;
+    if (is("clm")) return Lang::Clm;
     return Lang::Generic;
 }
 
@@ -400,6 +401,7 @@ struct Lexer {
 void builtin_highlight(std::string_view src, Lang lang, std::vector<Span>& out) {
     out.clear();
     out.reserve(src.size() / 4 + 8);
+    if (lang == Lang::Clm) { clm_highlight(src, out); return; }
     Lexer lex{src, lang, words_for(lang), out};
     lex.run();
 }

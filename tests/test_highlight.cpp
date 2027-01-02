@@ -156,6 +156,58 @@ TEST_CASE("shell captures") {
     std::println("PASS\n");
 }
 
+// ── CLM: strings with code in them, and words that depend on their place ─────
+TEST_CASE("clm captures") {
+    std::println("--- test_clm_captures ---");
+    auto cap = [](std::string_view src, std::string_view needle) {
+        return cap_of(src, highlight(src, lang_from_tag("clm")), needle);
+    };
+    using enum Capture;
+
+    // An expression in a string is code, and so is a string inside of it.
+    constexpr std::string_view hole = R"(let a = "n: {f("x{y}z", Q { b: 1 })} end" # c)";
+    assert(cap(hole, "n: ") == String);
+    assert(cap(hole, "f(") == Function);
+    assert(cap(hole, "z\"") == String);
+    assert(cap(hole, "Q") == Type);
+    assert(cap(hole, "1") == Number);
+    assert(cap(hole, " end") == String);
+    assert(cap(hole, "# c") == Comment);
+    assert(cap(R"("a \{b\} # c" # d)", "b") == String);
+    assert(cap(R"("\u{1B}[0m" # d)", "1B") == String);
+    // Raw text: no escapes, no holes, and a fourth quote is part of it.
+    constexpr std::string_view raw = "let t = \"\"\"\n a {b} \\\n\"\"\"\" fn";
+    assert(cap(raw, "b") == String);
+    assert(cap(raw, "fn") == Keyword);
+    // A string cut off on its line, as in a diff, stops there.
+    assert(cap("x = \"a {b\n}\nfn g() {}", "fn") == Keyword);
+    assert(cap("x = \"a {b\n} c\nfn", " c") == None);
+
+    // Keywords by place.
+    assert(cap("type Kind {", "type") == Keyword);
+    assert(cap("    type: Int", "type") == None);
+    assert(cap("Map.set(m, key: 1)", "set") == Function);
+    assert(cap("    set n = 1", "set") == Keyword);
+    assert(cap("[..set]", "..") == Operator);
+    assert(cap("app A uses Web", "uses") == Keyword);
+    assert(cap("on key k when ready {", "key") == Function);
+    assert(cap("on key k when ready {", "when") == Keyword);
+    assert(cap("    line \"x\"", "line") == Keyword);
+    assert(cap("    line + 1", "line") == None);
+    assert(cap("    line -> 1", "line") == None);
+    assert(cap("do each Sql.ask(db)", "each") == Keyword);
+    assert(cap("model { kept name: String }", "kept") == Keyword);
+    assert(cap("p.kept", "kept") == None);
+
+    // Ranges are not fractions, and a time is one number.
+    assert(cap("0..<n", "..<") == Operator);
+    assert(cap("1..2.5", "..") == Operator);
+    assert(cap("wait 86_400s", "s") == Number);
+    assert(cap("1.0e-3", "-") == Number);
+    assert(cap("c == '\"' and x", "and") == Keyword);
+    std::println("PASS\n");
+}
+
 // ── Block comments don't swallow the rest of the file ───────────────────────
 TEST_CASE("block comment bounds") {
     std::println("--- test_block_comment_bounds ---");

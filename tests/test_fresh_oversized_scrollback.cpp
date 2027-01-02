@@ -67,6 +67,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <optional>
 #include <print>
 #include <string>
@@ -804,7 +805,113 @@ static void test_screen_is_the_canvas_tail() {
     expect(bad == 0, std::to_string(bad) + " frames left the screen wrong; " + first);
 }
 
+// ─────────────────────────────────────────────────────────────────────────
+// 8. The frame changes above the fold (so it is repainted, not diffed) and
+//    gets taller. Rows that pushes above the screen must end up in history,
+//    also when something (a settings pane) covered them on the old screen. A
+//    frame that shows something else entirely must scroll nothing.
+// ─────────────────────────────────────────────────────────────────────────
+static void test_restyled_repaint_keeps_the_rows_above() {
+    std::println("--- test_restyled_repaint_keeps_the_rows_above ---");
+    // A chat whose prompts become boxes: of the last rows that scrolled off,
+    // only some read the same afterwards. Every height, so that each kind of
+    // row gets to be the last one.
+    const int W = 40, TURNS = 12;
+    for (int term_h = 8; term_h < 16; ++term_h) {
+        StylePool pool;
+        const auto sid = pool.intern(Style{});
+        const auto chat = [&](bool boxed) {
+            std::vector<std::string> rows;
+            for (int i = 0; i < TURNS; ++i) {
+                const std::string n = std::to_string(i);
+                if (boxed) rows.insert(rows.end(), {"+------+", "| > You", "| ask" + n, "+------+", ""});
+                else       rows.push_back("| > ask" + n);
+                rows.insert(rows.end(), {"* model  turn " + n, "  reply" + n + ".", ""});
+            }
+            rows.insert(rows.end(), {"type here", "ready"});
+            Canvas c(W, static_cast<int>(rows.size()) + 4, &pool);
+            for (std::size_t y = 0; y < rows.size(); ++y)
+                c.write_text(0, static_cast<int>(y), rows[y], sid);
+            return c;
+        };
+        auto [writer, rfd] = make_pipe_writer();
+        TermEmu emu(W, term_h);
+        Canvas flat = chat(false), boxed = chat(true);
+        auto synced = drive_to_synced(emu, pool, writer, rfd, flat, term_h);
+        expect(synced.has_value(), "first frame should reach Synced");
+        if (!synced) { close(rfd); return; }
+        const auto marker = synced->scrollback_marker(synced->scrolled_off(term_h));
+        auto stale = std::move(*synced).commit(marker).demote_to_stale();
+        (void)std::move(stale).render(boxed, content_rows(boxed), term_rows_for_test(term_h),
+                                      pool, writer, false);
+        emu.feed(read_fd(rfd));
+        dump(emu, "restyled");
+        std::string all;
+        for (const auto& l : emu.transcript()) all += l + "\n";
+        for (int i = 0; i < TURNS; ++i)
+            for (const std::string& want : {"ask" + std::to_string(i) + "\n", "reply" + std::to_string(i) + "."})
+                expect(all.contains(want), "height " + std::to_string(term_h) + ": lost " + want);
+        close(rfd);
+    }
+}
+
+static void test_taller_repaint_keeps_the_rows_above() {
+    std::println("--- test_taller_repaint_keeps_the_rows_above ---");
+    const int W = 40, TERM_H = 12, PARAS = 40;
+    const auto frame = [&](StylePool& pool, const std::string& word, int from,
+                           const std::vector<std::string>& bottom) {
+        Canvas c(W, 2 * PARAS + 20, &pool);
+        const auto sid = pool.intern(Style{});
+        int y = 0;
+        for (int p = from; p < PARAS; ++p, y += 2)      // every other row blank
+            c.write_text(0, y, word + "-row-" + std::to_string(p) + ".", sid);
+        for (const auto& b : bottom) c.write_text(0, y++, b, sid);
+        return c;
+    };
+    for (const auto& [same, covered] : {std::pair{true, false}, std::pair{true, true}, std::pair{false, false}}) {
+        StylePool pool;
+        auto [writer, rfd] = make_pipe_writer();
+        TermEmu emu(W, TERM_H);
+        Canvas before = frame(pool, "para", 0, {"type here", "ready"});
+        if (covered) {
+            const auto sid = pool.intern(Style{});
+            for (int y = content_height(before) - TERM_H; y < content_height(before); ++y)
+                before.write_text(0, y, "pane " + std::to_string(y) + std::string(20, ' '), sid);
+        }
+        auto synced = drive_to_synced(emu, pool, writer, rfd, before, TERM_H);
+        expect(synced.has_value(), "first frame should reach Synced");
+        if (!synced) { close(rfd); return; }
+        const std::size_t scrolled = emu.scrollback.size();
+
+        Canvas after = frame(pool, same ? "para" : "other", 15,
+                             {"rule above", "type here", "model name", "rule below",
+                              "ready", "last rule"});
+        expect(!synced->check_scrollback(after, TERM_H), "the rows above the fold changed");
+        const auto marker = synced->scrollback_marker(synced->scrolled_off(TERM_H));
+        auto stale = std::move(*synced).commit(marker).demote_to_stale();
+        (void)std::move(stale).render(after, content_rows(after), term_rows_for_test(TERM_H),
+                                      pool, writer, false);
+        emu.feed(read_fd(rfd));
+        dump(emu, same ? "taller repaint" : "replaced");
+
+        if (same) {
+            const auto all = emu.transcript();
+            for (int p = 0; p < PARAS; ++p) {
+                const auto n = std::ranges::count(all, "para-row-" + std::to_string(p) + ".");
+                expect(n == 1, std::string{covered ? "covered: " : ""} + "paragraph " + std::to_string(p)
+                                   + " shown " + std::to_string(n) + " times");
+            }
+        } else {
+            expect(emu.scrollback.size() == scrolled, "a replaced frame scrolled the old one into history");
+        }
+        char drain[4096]; while (read(rfd, drain, sizeof(drain)) > 0) {}
+        close(rfd);
+    }
+}
+
 int main() {
+    test_taller_repaint_keeps_the_rows_above();
+    test_restyled_repaint_keeps_the_rows_above();
     test_screen_is_the_canvas_tail();
     test_startup_oversized_ordering();
     test_recommit_via_empty_prefix_strands();

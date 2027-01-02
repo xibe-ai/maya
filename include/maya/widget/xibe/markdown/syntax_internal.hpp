@@ -20,7 +20,7 @@ enum class LangId {
     C, Cpp, Python, Rust, JavaScript, TypeScript, Go, Java, Kotlin, Swift,
     Ruby, Shell, Fish, SQL, HTML, XML, CSS, SCSS,
     JSON, YAML, TOML, Lua, Zig, Haskell, Elixir, Erlang, PHP, Perl, R,
-    Diff, Makefile, CMake, Dockerfile, Markdown,
+    Diff, Makefile, CMake, Dockerfile, Markdown, Clm,
 };
 
 struct WordClass { bool keyword; bool type; bool constant; };

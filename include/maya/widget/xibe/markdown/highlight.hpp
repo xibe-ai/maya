@@ -188,7 +188,7 @@ inline constexpr HighlightTheme github_dark = [] {
 
 enum class Lang : uint8_t {
     Generic,   // C-family-ish defaults; works passably for unknown langs
-    C, Cpp, Python, Rust, Go, JavaScript, TypeScript, Shell, Json,
+    C, Cpp, Python, Rust, Go, JavaScript, TypeScript, Shell, Json, Clm,
 };
 
 // Map a fenced-code language tag to a Lang. Case-insensitive on the common
@@ -202,6 +202,9 @@ enum class Lang : uint8_t {
 // Built-in lexer. Appends sorted, non-overlapping spans covering `src` into
 // `out` (cleared first). Always available, dependency-free.
 void builtin_highlight(std::string_view src, Lang lang, std::vector<Span>& out);
+
+// CLM's own lexer (highlight_clm.cpp); builtin_highlight routes to it.
+void clm_highlight(std::string_view src, std::vector<Span>& out);
 
 // Public façade. Routes to the tree-sitter backend when compiled in and a
 // grammar is available for `lang`; otherwise the built-in lexer. Identical
