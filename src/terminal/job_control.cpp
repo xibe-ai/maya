@@ -40,7 +40,7 @@ void catch_signals() noexcept {
     struct sigaction sa{};
     sa.sa_handler = on_job_signal;
     sa.sa_flags   = SA_RESTART;
-    ::sigemptyset(&sa.sa_mask);
+    sigemptyset(&sa.sa_mask);        // unqualified: a macro on macOS
     // An ignored SIGTSTP stays ignored: whoever started us meant it.
     if (g_prior_stop.sa_handler != SIG_IGN) ::sigaction(SIGTSTP, &sa, nullptr);
     ::sigaction(SIGCONT, &sa, nullptr);
@@ -92,7 +92,7 @@ JobControl::Event JobControl::take() noexcept {
 void JobControl::stop_process() noexcept {
     struct sigaction dfl{};
     dfl.sa_handler = SIG_DFL;
-    ::sigemptyset(&dfl.sa_mask);
+    sigemptyset(&dfl.sa_mask);
     ::sigaction(SIGTSTP, &dfl, nullptr);
     (void)::raise(SIGTSTP);          // returns after SIGCONT
     catch_signals();
