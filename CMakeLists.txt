@@ -267,6 +267,7 @@ set(MAYA_LIB_SOURCES
     src/widget/xibe/markdown/render/syntax_lang.cpp
     src/widget/xibe/markdown/render/syntax_highlight.cpp
     src/widget/xibe/markdown/render/highlight.cpp
+    src/widget/xibe/markdown/render/highlight_clm.cpp
     # streaming module — one concern per TU
     src/widget/xibe/markdown/streaming/markdown_memo.cpp
     src/widget/xibe/markdown/streaming/boundary.cpp

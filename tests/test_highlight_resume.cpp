@@ -107,6 +107,19 @@ TEST_CASE("settled build is stable") {
     std::println("PASS\n");
 }
 
+// CLM has its own lexer: raw text over several lines, code inside strings, and
+// words that are keywords only at the start of a line.
+TEST_CASE("clm streams as it renders cold") {
+    assert_stream_matches_cold(
+        "app Counter on Terminal\n"
+        "model { kept count: Int = 0 }\n"
+        "on key k when k == \"up\" { set count += 1 }\n"
+        "const t = \"\"\"\n  fn {not code}\n\n  \"quoted\"\n\"\"\"\n"
+        "view { \"{count} {if count == 1 { \"key\" } else { \"keys\" }}\" }  # \"\n"
+        "test \"it counts\" {\n    key \"up\"\n    expect count == 1\n}\n",
+        "clm", "clm");
+}
+
 // ── Settled shared-pointer handoff ──────────────────────────────────────
 // settled_element() must (a) return nullptr while live, (b) after finish()
 // return a stable shared_ptr<const Element> — the SAME control block on every
